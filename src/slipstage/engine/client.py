@@ -8,9 +8,10 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from aiodocker import Docker, DockerContextError, DockerError
+from aiodocker import DockerContextError, DockerError
 from pydantic import BaseModel, ConfigDict
 
+from slipstage.engine.api import Api
 from slipstage.engine.endpoints import docker_url, podman_url
 from slipstage.enums import Engine
 from slipstage.errors import EngineError, EngineUnreachableError
@@ -24,7 +25,7 @@ class Connection(BaseModel):
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
-    docker: Docker
+    docker: Api
     engine: Engine
     version: str
 
@@ -37,7 +38,8 @@ async def connect(engine: Engine, url: str | None = None) -> AsyncGenerator[Conn
     if url is None and engine is Engine.PODMAN:
         url = await podman_url()
     logger.debug("connecting to {} at {}", engine, url or "its default endpoint")
-    async with _client(engine, url) as docker:
+    docker = _client(engine, url)
+    async with docker:
         try:
             version = await docker.version()
         except DockerError as exc:
@@ -51,13 +53,13 @@ async def connect(engine: Engine, url: str | None = None) -> AsyncGenerator[Conn
         yield Connection(docker=docker, engine=engine, version=version["Version"])
 
 
-def _client(engine: Engine, url: str | None) -> Docker:
+def _client(engine: Engine, url: str | None) -> Api:
     """
     Create the aiodocker client. Without a URL, Docker falls back to the rootless socket.
     """
     try:
         # Like the docker CLI: DOCKER_HOST, the current context, then the rootful socket
-        return Docker(url=url)
+        return Api(url=url)
     except DockerContextError as exc:
         msg = f"docker's current context is broken: {exc.message}"
         raise EngineError(msg) from exc
@@ -66,7 +68,7 @@ def _client(engine: Engine, url: str | None) -> Docker:
         # Try rootless Docker last, so DOCKER_HOST, a context or a rootful daemon take priority
         if engine is Engine.DOCKER and url is None and (rootless := docker_url()):
             logger.debug("aiodocker found no docker; trying rootless docker at {}", rootless)
-            return Docker(url=rootless)
+            return Api(url=rootless)
         raise EngineUnreachableError(_unreachable(engine, url)) from exc
 
 

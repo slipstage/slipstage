@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from aiodocker import Docker
 from aiohttp import web
 from pytest_aiohttp import AiohttpServer
 
+from slipstage.engine.api import Api
 from slipstage.engine.client import Connection
 from slipstage.enums import Engine
 from slipstage.logger import logger
@@ -95,5 +95,6 @@ async def fake_engine(aiohttp_server: AiohttpServer) -> AsyncGenerator[tuple[Fak
 @pytest_asyncio.fixture
 async def connection(fake_engine: tuple[FakeEngine, str]) -> AsyncGenerator[Connection]:
     """A connection to the fake engine."""
-    async with Docker(url=fake_engine[1]) as docker:
+    docker = Api(url=fake_engine[1])
+    async with docker:
         yield Connection(docker=docker, engine=Engine.PODMAN, version="5.8")

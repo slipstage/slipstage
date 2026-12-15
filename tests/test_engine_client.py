@@ -44,7 +44,7 @@ async def test_reports_an_engine_that_does_not_answer(unused_tcp_port: int) -> N
 async def test_tries_rootless_docker_last(monkeypatch: pytest.MonkeyPatch) -> None:
     rootless = Mock()
     docker = Mock(side_effect=[AssertionError("no endpoint"), rootless])
-    monkeypatch.setattr(client, "Docker", docker)
+    monkeypatch.setattr(client, "Api", docker)
     monkeypatch.setattr(client, "docker_url", lambda: "unix:///run/user/1000/docker.sock")
     assert client._client(Engine.DOCKER, None) is rootless
     docker.assert_called_with(url="unix:///run/user/1000/docker.sock")
@@ -60,7 +60,7 @@ async def test_tries_rootless_docker_last(monkeypatch: pytest.MonkeyPatch) -> No
 def test_reports_a_client_that_cannot_be_made(
     monkeypatch: pytest.MonkeyPatch, error: Exception, raised: type[Exception], message: str
 ) -> None:
-    monkeypatch.setattr(client, "Docker", Mock(side_effect=error))
+    monkeypatch.setattr(client, "Api", Mock(side_effect=error))
     with pytest.raises(raised, match=message):
         client._client(Engine.PODMAN, None)
 

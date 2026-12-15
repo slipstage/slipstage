@@ -20,6 +20,7 @@ dependencies = [
     "pyzstd>=0.20.1",
     "aiohttp>=3.14",
     "yarl>=1.25",
+    "grpclib>=0.4.9",
 ]
 
 [project.optional-dependencies]
@@ -73,8 +74,6 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D", "PLR2004", "SLF001"]
 "src/slipstage/__init__.py" = ["D104"]
-# the only place allowed to use aiodocker's private Docker._query
-"src/slipstage/engine/api.py" = ["SLF001"]
 
 [tool.mypy]
 python_version = "3.12"

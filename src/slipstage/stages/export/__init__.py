@@ -17,7 +17,6 @@ from aiohttp import StreamReader
 from pydantic import BaseModel, ByteSize, ConfigDict, Field
 from pyzstd import SeekableZstdFile
 
-from slipstage.engine import api
 from slipstage.engine.cleanup import remove
 from slipstage.engine.client import Connection
 from slipstage.errors import ExportError
@@ -60,13 +59,9 @@ async def run(connection: Connection, manifest: Manifest, disk: Disk, directory:
     try:
         container = await connection.docker.containers.create(config)
         try:
-            async with api.archive(connection, container.id, disk.path) as response:
-                try:
-                    body = _Body(response.content, asyncio.get_running_loop())
-                    exported = await asyncio.to_thread(_write, body, path)
-                finally:
-                    # On Docker, removing the container hangs while its archive is half read
-                    response.close()
+            async with connection.docker.archive(container.id, disk.path) as content:
+                body = _Body(content, asyncio.get_running_loop())
+                exported = await asyncio.to_thread(_write, body, path)
         finally:
             await remove(f"container {container.id}", container.delete(force=True))
     except DockerError as exc:

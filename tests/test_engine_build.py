@@ -40,6 +40,7 @@ async def test_sends_the_containerfile_and_parameters(fake_engine: Fake, connect
         "dockerfile": "Containerfile",
         "t": "demo",
         "nocache": "1",
+        "session": "",
     }
     with tarfile.open(fileobj=io.BytesIO(fake.bodies["POST /build"])) as context:
         sent = context.extractfile("Containerfile")

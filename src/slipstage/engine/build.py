@@ -7,11 +7,10 @@ import base64
 from collections.abc import AsyncGenerator
 
 from aiodocker import DockerError
-from aiodocker.jsonstream import json_stream_stream
 
-from slipstage.engine import api
 from slipstage.engine.buildkit.control_pb2 import StatusResponse
 from slipstage.engine.client import Connection
+from slipstage.engine.session import session
 from slipstage.engine.tar import pack
 from slipstage.errors import BuildError
 from slipstage.logger import command_output, logger
@@ -34,12 +33,16 @@ async def build(connection: Connection, containerfile: str, tag: str, *, no_cach
     }
     logger.info("building {} with {}", tag, connection.engine)
     logger.debug("build parameters: {}", parameters)
+    context = pack({"Containerfile": containerfile.encode()})
     # BuildKit resends a step whenever it changes, so each name is shown only once
     started: set[str] = set()
     try:
-        async with api.build(connection, parameters, pack({"Containerfile": containerfile.encode()})) as response:
-            # Build errors arrive in the stream of a 200 response, and json_stream_stream raises DockerStreamError
-            async for message in json_stream_stream(response):
+        async with (
+            session(connection) as identifier,
+            connection.docker.build(parameters | {"session": identifier}, context) as messages,
+        ):
+            # Build errors arrive in the stream of a 200 response, and are raised as DockerStreamError
+            async for message in messages:
                 match message:
                     case {"stream": str(text)}:
                         lines = text.splitlines()
