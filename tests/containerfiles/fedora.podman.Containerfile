@@ -4,6 +4,9 @@ FROM --platform=linux/arm64 ghcr.io/slipstage/images/fedora:latest AS base
 
 # snap steps, making /out/var/lib/snapd/seed and /snaps
 FROM --platform=$BUILDPLATFORM ghcr.io/slipstage/images/snap-prepare-image:latest AS snaps
+# snapd's own snap, which first boot needs to install the others
+RUN --mount=type=cache,id=slipstage-snaps-arm64,target=/out/var/lib/snapd/seed/snaps,sharing=locked \
+    ["snap", "prepare-image", "--classic", "--append", "--arch=arm64", "--snap=snapd", "/usr/share/snapd/models/generic-classic.model", "/out"]
 # build.apps
 RUN --mount=type=cache,id=slipstage-snaps-arm64,target=/out/var/lib/snapd/seed/snaps,sharing=locked \
     ["snap", "prepare-image", "--classic", "--append", "--arch=arm64", "--snap=firefox", "/usr/share/snapd/models/generic-classic.model", "/out"]

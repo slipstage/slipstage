@@ -35,11 +35,19 @@ class SnapPlugin(Plugin):
     def new(self, manifest: Manifest, steps: Mapping[str, Step]) -> Stage:
         downloads = Mount(target=f"/out{self.seed}/snaps", cache=f"slipstage-snaps-{manifest.arch}")
         prepare = ["snap", "prepare-image", "--classic", "--append", f"--arch={manifest.arch}"]
-        instructions: list[Instruction] = []
+        model = ["/usr/share/snapd/models/generic-classic.model", "/out"]
+        # First boot installs no snaps without snapd's own. A step can still list it, to pick a channel
+        instructions: list[Instruction] = [
+            Run(
+                what="snapd's own snap, which first boot needs to install the others",
+                argv=[*prepare, "--snap=snapd", *model],
+                mounts=[downloads],
+            )
+        ]
         for name, step in steps.items():
             # slipstage.yaml writes a channel as name//channel, and prepare-image expects name=channel
             snaps = [f"--snap={snap.replace('//', '=', 1)}" for snap in step.packages]
-            argv = [*prepare, *snaps, "/usr/share/snapd/models/generic-classic.model", "/out"]
+            argv = [*prepare, *snaps, *model]
             instructions.append(Run(what=f"build.{name}", argv=argv, env=step.environment, mounts=[downloads]))
         # The cache also holds other builds' snaps, so take only the ones seed.yaml lists
         collect = f"mkdir {self.collected}; cp $(sed -n 's/^ *file: //p' ../seed.yaml) {self.collected}"

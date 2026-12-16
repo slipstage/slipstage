@@ -4,6 +4,9 @@ FROM --platform=linux/amd64 ghcr.io/slipstage/images/debian:lts AS base
 
 # snap steps, making /out/var/lib/snapd/seed and /snaps
 FROM --platform=$BUILDPLATFORM ghcr.io/slipstage/images/snap-prepare-image:latest AS snaps
+# snapd's own snap, which first boot needs to install the others
+RUN --mount=type=cache,id=slipstage-snaps-amd64,target=/out/var/lib/snapd/seed/snaps,sharing=locked \
+    ["snap", "prepare-image", "--classic", "--append", "--arch=amd64", "--snap=snapd", "/usr/share/snapd/models/generic-classic.model", "/out"]
 # build.apps
 RUN --mount=type=cache,id=slipstage-snaps-amd64,target=/out/var/lib/snapd/seed/snaps,sharing=locked \
     ["snap", "prepare-image", "--classic", "--append", "--arch=amd64", "--snap=firefox", "--snap=hello=edge", "/usr/share/snapd/models/generic-classic.model", "/out"]

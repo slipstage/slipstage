@@ -76,8 +76,11 @@ def test_snap_stage_seeds_channels_and_adds_classic_link() -> None:
     stage = plugin.new(target, target.build)
     assert isinstance(stage, Stage)
     assert stage.from_ is not None
-    assert isinstance(stage.instructions[0], Run)
-    assert "--snap=firefox=edge" in stage.instructions[0].argv
+    snapd, apps, *_ = stage.instructions
+    assert isinstance(snapd, Run)
+    assert "--snap=snapd" in snapd.argv
+    assert isinstance(apps, Run)
+    assert "--snap=firefox=edge" in apps.argv
     end = plugin.end(target, target.build)
     assert any(isinstance(item, Copy) and item.target == "/var/lib/snapd/seed" for item in end)
     assert any(isinstance(item, Run) and item.what.startswith("snapd on fedora") for item in end)
