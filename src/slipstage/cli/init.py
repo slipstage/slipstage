@@ -23,8 +23,8 @@ description: A bootable system built with slipstage
 #   - wayland
 
 # requirements:
-#   memory: 4GiB
-#   storage: 25GiB
+#   memory: 4GB
+#   storage: 25GB
 
 # links:
 #   website: https://example.com

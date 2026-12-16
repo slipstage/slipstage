@@ -88,8 +88,8 @@ def test_export_paths_and_metadata_use_manifest_fields(tmp_path: Path) -> None:
         "io.github.slipstage.links.website": "https://example.com/ https://example.org/",
         "io.github.slipstage.links.source-code": "https://github.com/example/demo",
         "io.github.slipstage.links.contact": "me@example.com",
-        "io.github.slipstage.requirements.memory": str(4 << 30),
-        "io.github.slipstage.requirements.storage": str(25 << 30),
+        "io.github.slipstage.requirements.memory": str(4 * 10**9),
+        "io.github.slipstage.requirements.storage": str(25 * 10**9),
         "org.opencontainers.image.source": "https://github.com/example/demo",
     }
     assert Repository.model_validate("ghcr.io/example/demo").name == "example/demo"

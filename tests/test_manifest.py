@@ -78,8 +78,8 @@ def test_manifest_takes_keywords() -> None:
 
 def test_manifest_takes_a_logo_and_requirements() -> None:
     assert (Manifest.from_yaml(YAML).requirements.memory, Manifest.from_yaml(YAML).requirements.storage) == (
-        4 << 30,
-        25 << 30,
+        4 * 10**9,
+        25 * 10**9,
     )
     text = YAML + "logo: store/logo\nrequirements:\n  memory: 8GiB\n  storage: 40 GB\n"
     manifest = Manifest.from_yaml(text)
@@ -92,8 +92,8 @@ def test_manifest_takes_a_logo_and_requirements() -> None:
     [
         ("logo: ../logo.png", "inside the manifest's folder"),
         ("logo: /logo.png", "inside the manifest's folder"),
-        ("requirements:\n  memory: 2GiB", "at least 4 GiB"),
-        ("requirements:\n  storage: 25 GB", "at least 25 GiB"),
+        ("requirements:\n  memory: 2GiB", "at least 4 GB"),
+        ("requirements:\n  storage: 24GB", "at least 25 GB"),
         ("requirements:\n  memory: lots", "could not parse"),
         ("requirements:\n  cpu: 4", "Extra inputs"),
         ("keywords:\n  - gnome, kde", "without commas"),

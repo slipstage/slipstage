@@ -123,8 +123,8 @@ async def test_pushes_the_disk_and_tags_it_last(
         "io.github.slipstage.description": "test",
         "io.github.slipstage.version": "1.0",
         "io.github.slipstage.license": "MIT",
-        "io.github.slipstage.requirements.memory": str(4 << 30),
-        "io.github.slipstage.requirements.storage": str(25 << 30),
+        "io.github.slipstage.requirements.memory": str(4 * 10**9),
+        "io.github.slipstage.requirements.storage": str(25 * 10**9),
     }
 
 
@@ -148,7 +148,7 @@ async def test_pushes_the_logo_keywords_and_requirements(
             "io.github.slipstage.summary": "A desktop",
             "io.github.slipstage.keywords": "gnome, tiling wm",
             "io.github.slipstage.requirements.memory": str(8 << 30),
-            "io.github.slipstage.requirements.storage": str(25 << 30),
+            "io.github.slipstage.requirements.storage": str(25 * 10**9),
         }
         == pushed["annotations"]
     )
@@ -185,8 +185,8 @@ async def test_merges_by_the_platform_each_slip_has(
         "annotations": {
             "io.github.slipstage.name": "My OS",
             "io.github.slipstage.version": "1.0",
-            "io.github.slipstage.requirements.memory": str(4 << 30),
-            "io.github.slipstage.requirements.storage": str(25 << 30),
+            "io.github.slipstage.requirements.memory": str(4 * 10**9),
+            "io.github.slipstage.requirements.storage": str(25 * 10**9),
         },
     }
 
