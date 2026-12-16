@@ -10,9 +10,9 @@ from typing import Final
 import typer
 
 from slipstage.cli.follow import follow, spinner
-from slipstage.cli.utilities import ENGINE, project, setting, settings_of
+from slipstage.cli.utilities import ARCH, ENGINE, project, setting, settings_of
 from slipstage.engine.client import connect
-from slipstage.enums import Engine, Registry
+from slipstage.enums import Arch, Engine, Registry
 from slipstage.logger import log_to_file
 from slipstage.manifest import Manifest
 from slipstage.settings import Settings
@@ -26,13 +26,14 @@ def build_command(
     *,
     engine: Engine = ENGINE,
     registry: Registry = REGISTRY,
+    arch: Arch | None = ARCH,
     no_cache: bool = setting("no_cache", "--no-cache/--cache"),
 ) -> None:
     """
     Build the disk into the current folder and print its name.
     """
-    settings = settings_of(context, engine=engine, registry=registry, no_cache=no_cache)
-    manifest = project()
+    settings = settings_of(context, engine=engine, registry=registry, arch=arch, no_cache=no_cache)
+    manifest = project(settings.arch)
     log_to_file(manifest.slug)
     typer.echo(asyncio.run(_build(manifest, settings)))
 

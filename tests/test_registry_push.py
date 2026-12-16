@@ -15,6 +15,7 @@ from conftest import MakeManifest
 from pytest_aiohttp import AiohttpServer
 from yarl import URL
 
+from slipstage.enums import Arch
 from slipstage.errors import PushError, RegistryError
 from slipstage.registry import Repository, retry
 from slipstage.stages import push
@@ -43,14 +44,16 @@ class FakeRegistry:
             self.failures -= 1
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
         match request.method, request.path.rsplit("/", 2)[1:]:
-            case "HEAD", [_, digest]:
-                return web.Response(status=HTTPStatus.OK if digest in self.blobs else HTTPStatus.NOT_FOUND)
+            case "HEAD" | "GET", [_, name]:
+                found = (self.blobs | self.manifests).get(name)
+                return web.Response(body=found, status=HTTPStatus.OK if found else HTTPStatus.NOT_FOUND)
             case "POST", _:
                 upload = str(self.storage / "upload") if self.storage else "/upload"
                 return web.Response(status=HTTPStatus.ACCEPTED, headers={"Location": upload})
             case "PUT", ["manifests", tag]:
-                self.manifests[tag] = await request.read()
-                return self.stored(self.manifests[tag])
+                data = await request.read()
+                self.manifests |= {tag: data, sha256(data): data}
+                return self.stored(data)
             case _:
                 return await self.upload(request)
 
@@ -91,19 +94,23 @@ def sha256(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
 
 
-TARGET = push.target("ghcr.io/owner/my-os", ["1.0", "latest"])
+REPOSITORY = "ghcr.io/owner/my-os"
+TARGET = push.target(REPOSITORY, ["1.0", "latest"])
+PLATFORM = b'{"architecture":"amd64","os":"linux"}'
+CONFIG = sha256(PLATFORM)
 
 
 async def test_pushes_the_disk_and_tags_it_last(
     registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest
 ) -> None:
     pushed = await push.run(make_manifest(version="1.0", license="MIT"), slip, TARGET)
-    assert registry.blobs == {sha256(b"{}"): b"{}", slip.digest: b"compressed disk"}
+    assert registry.blobs == {CONFIG: PLATFORM, slip.digest: b"compressed disk"}
     assert registry.manifests["1.0"] == registry.manifests["latest"]
     assert pushed.digest == sha256(registry.manifests["latest"])
     assert registry.requests[-2:] == [f"PUT /v2/owner/my-os/manifests/{tag}" for tag in ("1.0", "latest")]
     manifest = json.loads(registry.manifests["latest"])
     assert manifest["artifactType"] == "application/vnd.slipstage"
+    assert manifest["config"]["mediaType"] == "application/vnd.oci.image.config.v1+json"
     assert manifest["layers"][0]["annotations"] == {"org.opencontainers.image.title": "my-os.slip"}
     assert manifest["annotations"] == {
         "org.opencontainers.image.title": "My OS",
@@ -113,8 +120,87 @@ async def test_pushes_the_disk_and_tags_it_last(
     }
 
 
+async def test_merges_by_the_platform_each_slip_has(
+    registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest
+) -> None:
+    digests: dict[str, str] = {}
+    for arch in Arch:
+        manifest = make_manifest(version="1.0", description=f"for {arch}", arch=arch)
+        # The tag says nothing about the architecture
+        pushed = await push.run(manifest, slip, push.target(REPOSITORY, [f"build-{len(digests)}"]))
+        digests[arch] = pushed.digest
+    merged = await push.merge(push.target(REPOSITORY, ["latest"], ["build-0", digests[Arch.ARM64]]))
+    assert registry.manifests["1.0"] == registry.manifests["latest"]
+    assert merged.tags == ["1.0", "latest"]
+    assert merged.digest == sha256(registry.manifests["latest"])
+    assert json.loads(registry.manifests["latest"]) == {
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "artifactType": "application/vnd.slipstage",
+        "manifests": [
+            {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": digests[arch],
+                "size": len(registry.manifests[f"build-{number}"]),
+                "platform": {"architecture": arch, "os": "linux"},
+                "artifactType": "application/vnd.slipstage",
+            }
+            for number, arch in enumerate(("amd64", "arm64"))
+        ],
+        # The descriptions differ, so the index has none
+        "annotations": {"org.opencontainers.image.title": "My OS", "org.opencontainers.image.version": "1.0"},
+    }
+
+
+async def test_tags_nothing_if_the_sources_do_not_go_together(
+    registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest
+) -> None:
+    await push.run(make_manifest(), slip, push.target(REPOSITORY, ["one", "two"]))
+    await push.merge(push.target(REPOSITORY, ["index"], ["one"]))
+    old = json.loads(registry.manifests["one"])
+    old["config"]["mediaType"] = "application/vnd.oci.empty.v1+json"
+    registry.manifests["old"] = json.dumps(old).encode()
+    for source, error, message in [
+        ("missing", RegistryError, "missing: 404"),
+        ("index", RegistryError, "isn't a single artifact"),
+        ("old", PushError, "no slip with an architecture at old"),
+        ("two", PushError, "same architecture"),
+    ]:
+        with pytest.raises(error, match=message):
+            await push.merge(push.target(REPOSITORY, ["merged"], ["one", source]))
+    assert "merged" not in registry.manifests
+
+
+async def test_merge_wants_a_tag_without_a_shared_version(
+    registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest
+) -> None:
+    for arch, version in zip(Arch, ("1.0", "2.0"), strict=True):
+        await push.run(make_manifest(version=version, arch=arch), slip, push.target(REPOSITORY, [arch]))
+    with pytest.raises(PushError, match="share no version"):
+        await push.merge(push.target(REPOSITORY, [], list(Arch)))
+    assert (await push.merge(push.target(REPOSITORY, ["latest"], list(Arch)))).tags == ["latest"]
+
+
+def test_a_version_becomes_a_valid_tag() -> None:
+    assert push.with_version("1.0~beta^2", ["latest"], Arch.ARM64) == ["1.0-beta-2-arm64", "latest"]
+
+
+async def test_refuses_a_platform_that_is_not_what_was_pushed(
+    registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest
+) -> None:
+    await push.run(make_manifest(), slip, push.target(REPOSITORY, ["one"]))
+    registry.blobs[CONFIG] = b'{"architecture":"arm64","os":"linux"}'
+    with pytest.raises(RegistryError, match="holds something else"):
+        await push.merge(push.target(REPOSITORY, ["merged"], ["one"]))
+
+
+def test_rejects_a_bad_source() -> None:
+    with pytest.raises(PushError, match=r"'\.\./other'"):
+        push.target(REPOSITORY, ["1.0"], ["../other"])
+
+
 async def test_skips_blobs_the_registry_has(registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest) -> None:
-    registry.blobs = {sha256(b"{}"): b"{}", slip.digest: b"compressed disk"}
+    registry.blobs = {CONFIG: PLATFORM, slip.digest: b"compressed disk"}
     await push.run(make_manifest(), slip, TARGET)
     assert not [call for call in registry.requests if call.startswith("POST")]
 

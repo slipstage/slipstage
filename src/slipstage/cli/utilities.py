@@ -10,7 +10,7 @@ from typing import Any, Final
 
 import typer
 
-from slipstage.enums import Engine
+from slipstage.enums import Arch, Engine
 from slipstage.errors import EngineError
 from slipstage.manifest import Manifest
 from slipstage.settings import Settings
@@ -28,6 +28,7 @@ def setting(field: str, *names: str) -> Any:
 
 
 ENGINE: Final = setting("engine", "--engine")
+ARCH: Final = setting("arch", "--arch")
 
 
 def print_version(show: bool) -> None:
@@ -47,11 +48,11 @@ def settings_of(context: typer.Context, **options: object) -> Settings:
     return settings.model_copy(update=options)
 
 
-def project() -> Manifest:
+def project(arch: Arch | None = None) -> Manifest:
     """
-    The checked manifest in the current folder.
+    The checked manifest in the current folder, for `arch` instead of its own if given.
     """
-    _, manifest = check.run(Path())
+    _, manifest = check.run(Path(), arch)
     return manifest
 
 
@@ -68,4 +69,4 @@ def run_engine(engine: Engine, *args: str) -> None:
         raise typer.Exit(status)
 
 
-__all__ = ["ENGINE", "print_version", "project", "run_engine", "setting", "settings_of"]
+__all__ = ["ARCH", "ENGINE", "print_version", "project", "run_engine", "setting", "settings_of"]

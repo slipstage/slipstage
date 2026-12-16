@@ -107,7 +107,7 @@ async def test_export_compresses_the_disk(
 
     exported = await export.run(connection, manifest, DISK, out)
 
-    assert [path.name for path in out.iterdir()] == ["my-os_1.0.slip"]
+    assert [path.name for path in out.iterdir()] == ["my-os_1.0_amd64.slip"]
     with SeekableZstdFile(exported.path) as written:
         assert written.read() == raw
     assert exported.disk_digest == f"sha256:{hashlib.sha256(raw).hexdigest()}"

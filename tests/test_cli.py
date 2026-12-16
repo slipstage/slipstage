@@ -22,8 +22,8 @@ from slipstage.cli import build as build_cli
 from slipstage.cli import clean as clean_cli
 from slipstage.cli import follow as follow_cli
 from slipstage.cli.main import app, main
-from slipstage.enums import Engine, Registry
-from slipstage.errors import BuildError, ManifestError, RegistryError
+from slipstage.enums import Arch, Engine, Registry
+from slipstage.errors import BuildError, ExportError, ManifestError, RegistryError
 from slipstage.manifest import Manifest
 from slipstage.stages import push as push_stage
 
@@ -65,15 +65,16 @@ class Pipeline:
         self.engine: Engine | None = None
         self.registry: Registry | None = None
         self.no_cache: bool | None = None
+        self.arch: Arch | None = None
 
     @asynccontextmanager
     async def connect(self, engine: Engine, _url: str | None) -> AsyncGenerator[str]:
         self.engine = engine
         yield "connection"
 
-    def build(self, _connection: str, _manifest: Manifest, registry: Registry, *, no_cache: bool) -> Any:
+    def build(self, _connection: str, manifest: Manifest, registry: Registry, *, no_cache: bool) -> Any:
         self.calls.append("build")
-        self.registry, self.no_cache = registry, no_cache
+        self.registry, self.no_cache, self.arch = registry, no_cache, manifest.arch
         return lines("built")
 
     @asynccontextmanager
@@ -86,7 +87,7 @@ class Pipeline:
 
     async def export(self, _connection: str, _manifest: Manifest, volume: str, directory: Path) -> SimpleNamespace:
         self.calls.append(f"export {volume}")
-        return SimpleNamespace(path=directory / "my-cool-os_0.1.slip")
+        return SimpleNamespace(path=directory / "my-cool-os_0.1_amd64.slip")
 
 
 @pytest.fixture
@@ -103,7 +104,7 @@ def pipeline(monkeypatch: pytest.MonkeyPatch) -> Pipeline:
 def test_build_runs_the_stages_and_prints_the_file(pipeline: Pipeline) -> None:
     result = runner.invoke(app, ["build"])
     assert result.exit_code == 0, result.output
-    assert result.stdout == "my-cool-os_0.1.slip\n"
+    assert result.stdout == "my-cool-os_0.1_amd64.slip\n"
     assert pipeline.calls == ["build", "disk", "export volume"]
     assert (pipeline.engine, pipeline.registry, pipeline.no_cache) == (Engine.PODMAN, Registry.GHCR, False)
 
@@ -115,6 +116,22 @@ def test_build_takes_options_over_the_environment(pipeline: Pipeline, monkeypatc
     result = runner.invoke(app, ["--debug", "build", "--engine", "docker", "--no-cache"])
     assert result.exit_code == 0, result.output
     assert (pipeline.engine, pipeline.registry, pipeline.no_cache) == (Engine.DOCKER, Registry.QUAY, True)
+
+
+@pytest.mark.usefixtures("project")
+@pytest.mark.parametrize(
+    ("options", "variable", "arch"),
+    [([], "", Arch.AMD64), (["--arch", "arm64"], "amd64", Arch.ARM64), ([], "arm64", Arch.ARM64)],
+    ids=["manifest", "option", "environment"],
+)
+def test_build_takes_an_architecture(
+    pipeline: Pipeline, monkeypatch: pytest.MonkeyPatch, options: list[str], variable: str, arch: Arch
+) -> None:
+    if variable:
+        monkeypatch.setenv("SLIPSTAGE_ARCH", variable)
+    result = runner.invoke(app, ["build", *options])
+    assert result.exit_code == 0, result.output
+    assert pipeline.arch is arch
 
 
 @pytest.mark.usefixtures("project")
@@ -132,12 +149,18 @@ def test_clean_uses_the_engine_asked_for(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 @pytest.mark.parametrize(
-    ("options", "tags"), [([], ["0.1"]), (["--tag", "latest", "-t", "2.0"], ["latest", "2.0"])], ids=["version", "tags"]
+    ("options", "tags"),
+    [
+        ([], ["0.1"]),
+        (["--tag", "latest", "-t", "0.1"], ["0.1", "latest"]),
+        (["--arch", "amd64", "-t", "lts-amd64"], ["0.1-amd64", "lts-amd64"]),
+    ],
+    ids=["version", "tags", "architecture"],
 )
 def test_push_tags_the_disk(
     project: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], tags: list[str]
 ) -> None:
-    (project / "my-cool-os_0.1.slip").write_bytes(b"disk")
+    (project / "my-cool-os_0.1_amd64.slip").write_bytes(b"disk")
     pushed: list[str] = []
 
     async def push(_manifest: Manifest, _slip: object, target: Any) -> SimpleNamespace:
@@ -149,6 +172,27 @@ def test_push_tags_the_disk(
     assert result.exit_code == 0, result.output
     assert result.stdout == "ghcr.io/owner/os@sha256:abc\n"
     assert pushed == tags
+
+
+def test_push_pushes_the_architecture_asked_for(project: Path) -> None:
+    (project / "my-cool-os_0.1_amd64.slip").write_bytes(b"disk")
+    result = runner.invoke(app, ["push", "ghcr.io/owner/os", "--arch", "arm64"])
+    assert isinstance(result.exception, ExportError)
+    assert "my-cool-os_0.1_arm64.slip" in str(result.exception)
+
+
+def test_push_merges_pushed_disks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    async def merge(target: Any) -> SimpleNamespace:
+        assert (target.tags, target.sources) == (["lts"], ["lts-amd64", "lts-arm64"])
+        return SimpleNamespace(repository=target.repository, digest="sha256:abc")
+
+    # No slipstage.yaml here
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(push_stage, "merge", merge)
+    merging = ["push", "ghcr.io/owner/os", "--merge", "lts-amd64", "--merge", "lts-arm64"]
+    result = runner.invoke(app, [*merging, "--tag", "lts"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "ghcr.io/owner/os@sha256:abc\n"
 
 
 def test_push_wants_a_tag_without_a_version(project: Path) -> None:

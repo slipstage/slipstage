@@ -18,12 +18,11 @@ REGISTRY_PATTERN: Final = r"^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?$"
 NAME_PATTERN: Final = r"^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*)*$"
 TAG_PATTERN: Final = r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"
 DIGEST_PATTERN: Final = r"^sha256:[a-f0-9]{64}$"
+REFERENCE_PATTERN: Final = f"{TAG_PATTERN}|{DIGEST_PATTERN}"
 
 MANIFEST_MEDIA_TYPE: Final = "application/vnd.oci.image.manifest.v1+json"
-
-# The image spec's empty config
-EMPTY_CONFIG_MEDIA_TYPE: Final = "application/vnd.oci.empty.v1+json"
-EMPTY_CONFIG_DATA: Final = b"{}"
+INDEX_MEDIA_TYPE: Final = "application/vnd.oci.image.index.v1+json"
+CONFIG_MEDIA_TYPE: Final = "application/vnd.oci.image.config.v1+json"
 
 # Seconds to wait before each retry
 RETRY_DELAYS: Final = (1, 5, 15)

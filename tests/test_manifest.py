@@ -59,6 +59,12 @@ def test_from_yaml_accumulates_field_errors() -> None:
     assert "slipstage.yaml" in str(error.value)
 
 
+def test_from_yaml_takes_another_architecture() -> None:
+    assert Manifest.from_yaml(f"{YAML}arch: amd64\n", Arch.ARM64).arch is Arch.ARM64
+    with pytest.raises(InvalidManifestError, match="archlinux for arm64 not found"):
+        Manifest.from_yaml(YAML.replace("distro: debian", "distro: archlinux"), Arch.ARM64)
+
+
 def test_manifest_rejects_an_unsupported_architecture() -> None:
     with pytest.raises(InvalidManifestError, match="not found"):
         text = YAML.replace("from:", "arch: arm64\nfrom:", 1).replace("distro: debian", "distro: archlinux")

@@ -5,12 +5,16 @@ import json
 from collections.abc import Callable
 
 import pytest
+from aiohttp import web
 from conftest import FakeEngine, MakeManifest
+from pytest_aiohttp import AiohttpServer
 
 from slipstage.engine.client import Connection
 from slipstage.enums import Registry
 from slipstage.errors import BuildError
+from slipstage.logger import logger
 from slipstage.manifest import Manifest
+from slipstage.plugins import snap
 from slipstage.plugins.base import Run
 from slipstage.stages import build
 from slipstage.stages.build.render import stages
@@ -83,3 +87,48 @@ async def test_run_builds_the_system_image(
     assert fake.queries["POST /build"]["t"] == build.image(manifest) == "localhost/slipstage/my-os"
     assert fake.queries["POST /build"]["nocache"] == str(int(no_cache))
     assert b"quay.io/" in fake.bodies["POST /build"]
+
+
+async def test_skips_snaps_the_store_does_not_have(
+    aiohttp_server: AiohttpServer, monkeypatch: pytest.MonkeyPatch, make_manifest: MakeManifest
+) -> None:
+    async def info(request: web.Request) -> web.Response:
+        assert request.query["architecture"] == "arm64"
+        match request.match_info["name"]:
+            case "hwctl":
+                return web.json_response({"channel-map": []})
+            case "busy":
+                return web.Response(status=503)
+            case "gone":
+                return web.Response(status=404)
+            case _:
+                return web.json_response({"channel-map": [{"revision": 1}]})
+
+    store = web.Application()
+    store.router.add_get("/{name}", info)
+    monkeypatch.setattr(snap, "STORE", (await aiohttp_server(store)).make_url(""))
+    warnings: list[str] = []
+    logger.enable("slipstage")
+    logger.add(lambda message: warnings.append(message.record["message"]), level="WARNING")
+    manifest = make_manifest(
+        arch="arm64",
+        build={
+            # A deb, so not the snap that's missing
+            "tools": {"plugin": "apt", "packages": ["hwctl"]},
+            "apps": {"plugin": "snap", "packages": ["firefox//edge", "hwctl", "busy"]},
+            "more": {"plugin": "snap", "packages": ["gone//stable"]},
+        },
+    )
+    found = await build.available(manifest)
+    assert {name: step.packages for name, step in found.build.items()} == {
+        "tools": ["hwctl"],
+        "apps": ["firefox//edge", "busy"],
+    }
+    assert warnings == [
+        "build.apps: skipping hwctl, which isn't available for arm64",
+        "build.more: skipping gone//stable, which isn't available for arm64",
+    ]
+
+
+async def test_keeps_every_snap_if_the_store_is_down(manifest: Manifest) -> None:
+    assert await build.available(manifest) == manifest

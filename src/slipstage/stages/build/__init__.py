@@ -10,7 +10,9 @@ from slipstage.engine.build import build
 from slipstage.engine.client import Connection
 from slipstage.enums import Registry
 from slipstage.errors import BuildError
+from slipstage.logger import logger
 from slipstage.manifest import Manifest
+from slipstage.plugins import in_use
 from slipstage.plugins.base import Run
 from slipstage.stages.build.constants import REPOSITORY
 from slipstage.stages.build.render import render, stages
@@ -38,12 +40,29 @@ def failed_step(message: str, manifest: Manifest) -> str | None:
     return None
 
 
+async def available(manifest: Manifest) -> Manifest:
+    """
+    Return the manifest without the packages its architecture doesn't have, warning about each.
+    """
+    steps = dict(manifest.build)
+    for plugin, own in in_use(manifest):
+        missing = await plugin.missing(manifest, own)
+        for name, step in own.items():
+            for package in step.packages:
+                if package in missing:
+                    logger.warning("build.{}: skipping {}, which isn't available for {}", name, package, manifest.arch)
+            packages = [package for package in step.packages if package not in missing]
+            steps[name] = steps[name].model_copy(update={"packages": packages})
+    return manifest.model_copy(update={"build": {name: step for name, step in steps.items() if step.packages}})
+
+
 async def run(
     connection: Connection, manifest: Manifest, registry: Registry, *, no_cache: bool = False
 ) -> AsyncGenerator[str]:
     """
     Build the system image and yield its output. A BuildError names the failing step.
     """
+    manifest = await available(manifest)
     containerfile = render(manifest, connection.engine, registry)
     try:
         async for line in build(connection, containerfile, image(manifest), no_cache=no_cache):

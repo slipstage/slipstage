@@ -6,7 +6,7 @@ What the user chooses, read from `SLIPSTAGE_*` environment variables. Front-end 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from slipstage.enums import Engine, Registry
+from slipstage.enums import Arch, Engine, Registry
 
 
 class Settings(BaseSettings):
@@ -25,6 +25,7 @@ class Settings(BaseSettings):
         description="the engine's endpoint, if not the default one",
     )
     registry: Registry = Field(default=Registry.GHCR, description="where bases and tools come from")
+    arch: Arch | None = Field(default=None, description="the disk's architecture, if not the manifest's")
     no_cache: bool = Field(default=False, description="run every step again, ignoring what earlier builds kept")
 
 

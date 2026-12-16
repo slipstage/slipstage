@@ -5,6 +5,7 @@ The check stage. Finds and validates the manifest, then applies every plugin's r
 
 from pathlib import Path
 
+from slipstage.enums import Arch
 from slipstage.errors import InvalidManifestError, ManifestError
 from slipstage.logger import logger
 from slipstage.manifest import Manifest
@@ -26,9 +27,9 @@ def find_manifest(directory: Path) -> Path:
     return found[0]
 
 
-def load(path: Path) -> Manifest:
+def load(path: Path, arch: Arch | None = None) -> Manifest:
     """
-    Read and validate a manifest file.
+    Read and validate a manifest file, for `arch` instead of its own if given.
     """
     try:
         text = path.read_text(encoding="utf-8")
@@ -36,7 +37,7 @@ def load(path: Path) -> Manifest:
         msg = f"can't read {path}: {exc}"
         raise ManifestError(msg) from exc
     try:
-        return Manifest.from_yaml(text)
+        return Manifest.from_yaml(text, arch)
     except InvalidManifestError as exc:
         raise InvalidManifestError(exc.problems, source=path) from exc
 
@@ -50,13 +51,13 @@ def check(manifest: Manifest, source: Path) -> None:
         raise InvalidManifestError(problems, source=source)
 
 
-def run(directory: Path) -> tuple[Path, Manifest]:
+def run(directory: Path, arch: Arch | None = None) -> tuple[Path, Manifest]:
     """
     Run the check stage on a project directory. Returns the manifest's path and the checked manifest.
     """
     path = find_manifest(directory)
     logger.debug("reading {}", path)
-    manifest = load(path)
+    manifest = load(path, arch)
     check(manifest, source=path)
     logger.info(
         "checked {}: {} on {} {} for {}, {} steps",

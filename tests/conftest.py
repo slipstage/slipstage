@@ -11,12 +11,14 @@ import pytest
 import pytest_asyncio
 from aiohttp import web
 from pytest_aiohttp import AiohttpServer
+from yarl import URL
 
 from slipstage.engine.api import Api
 from slipstage.engine.client import Connection
 from slipstage.enums import Engine
 from slipstage.logger import logger
 from slipstage.manifest import Manifest
+from slipstage.plugins import snap
 
 type MakeManifest = Callable[..., Manifest]
 
@@ -29,8 +31,10 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setenv("HOME", str(home))
     for name in ("REGISTRY_AUTH_FILE", "XDG_RUNTIME_DIR", "DOCKER_CONFIG", "DOCKER_HOST", "XDG_STATE_HOME"):
         monkeypatch.delenv(name, raising=False)
-    for name in ("DEBUG", "ENGINE", "ENGINE_URL", "REGISTRY", "NO_CACHE"):
+    for name in ("DEBUG", "ENGINE", "ENGINE_URL", "REGISTRY", "ARCH", "NO_CACHE"):
         monkeypatch.delenv(f"SLIPSTAGE_{name}", raising=False)
+    # Nothing answers there, so builds keep all their snaps
+    monkeypatch.setattr(snap, "STORE", URL("http://127.0.0.1:1"))
     yield
     logger.remove()
     logger.disable("slipstage")

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-The export stage: streams the disk from its volume into `<slug>_<version>.slip` on the host, compressing as it goes.
+The export stage: streams the disk from its volume into `<slug>_<version>_<arch>.slip`, compressing as it goes.
 """
 
 import asyncio
@@ -93,7 +93,7 @@ def _path(manifest: Manifest, directory: Path) -> Path:
     """
     Where `manifest`'s disk goes in `directory`.
     """
-    name = f"{manifest.slug}_{manifest.version}" if manifest.version else manifest.slug
+    name = "_".join(filter(None, [manifest.slug, manifest.version, manifest.arch]))
     return directory / f"{name}{SUFFIX}"
 
 

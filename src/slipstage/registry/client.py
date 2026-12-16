@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-A distribution API client for pushing one artifact.
+A distribution API client for pushing artifacts.
 """
 
 from collections.abc import AsyncGenerator
@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import Self
 
 from aiohttp import ClientResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from yarl import URL
 
 from slipstage.errors import RegistryError
 from slipstage.logger import logger
-from slipstage.registry.content import Descriptor, Manifest
+from slipstage.registry.constants import MANIFEST_MEDIA_TYPE
+from slipstage.registry.content import Descriptor, Index, Manifest
 from slipstage.registry.reference import Repository
 from slipstage.registry.retry import retried
 from slipstage.registry.session import Session
@@ -73,7 +74,35 @@ class Client(BaseModel):
             _check_digest(response, descriptor.digest)
 
     @retried
-    async def push_manifest(self, manifest: Manifest, reference: str) -> Descriptor:
+    async def fetch_blob(self, descriptor: Descriptor) -> bytes:
+        """
+        A small blob's content.
+        """
+        async with self.session.request("GET", self.url(f"blobs/{descriptor.digest}"), ok={HTTPStatus.OK}) as response:
+            data = await response.read()
+        if Descriptor.of(data, descriptor.media_type).digest != descriptor.digest:
+            msg = f"the registry's {descriptor.digest} holds something else"
+            raise RegistryError(msg)
+        return data
+
+    @retried
+    async def fetch_manifest(self, reference: str) -> tuple[Manifest, Descriptor]:
+        """
+        The manifest under `reference` and its descriptor.
+        """
+        url = self.url(f"manifests/{reference}")
+        async with self.session.request(
+            "GET", url, ok={HTTPStatus.OK}, headers={"Accept": MANIFEST_MEDIA_TYPE}
+        ) as response:
+            data = await response.read()
+        try:
+            return Manifest.model_validate_json(data), Descriptor.of(data, MANIFEST_MEDIA_TYPE)
+        except ValidationError as exc:
+            msg = f"{self.repository}:{reference} isn't a single artifact"
+            raise RegistryError(msg) from exc
+
+    @retried
+    async def push_manifest(self, manifest: Manifest | Index, reference: str) -> Descriptor:
         """
         Upload `manifest` under `reference` and return its descriptor.
         """

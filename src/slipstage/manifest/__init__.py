@@ -110,15 +110,17 @@ class Manifest(Model):
         return {name: step for name, step in self.build.items() if step.plugin is plugin}
 
     @classmethod
-    def from_yaml(cls, text: str) -> Self:
+    def from_yaml(cls, text: str, arch: Arch | None = None) -> Self:
         """
-        Parse and validate a manifest. Raises InvalidManifestError listing every problem.
+        Parse and validate a manifest, for `arch` if it's given. Raises InvalidManifestError listing every problem.
         """
         try:
             # Every scalar as the text written, so `1.10` stays `1.10` and `yes` stays `yes`
             document = YAML(typ="base").load(text)
         except YAMLError as exc:
             raise InvalidManifestError([_yaml_problem(exc)]) from exc
+        if arch and isinstance(document, dict):
+            document["arch"] = arch
         try:
             return cls.model_validate(document)
         except ValidationError as exc:

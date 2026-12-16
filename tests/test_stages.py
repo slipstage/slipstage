@@ -58,7 +58,7 @@ def test_target_validates_repository_and_tag_inputs() -> None:
         target("example/demo", ["latest"])
     with pytest.raises(PushError, match="String should match pattern"):
         target("ghcr.io/example/demo", ["bad tag"])
-    with pytest.raises(PushError, match="at least 1 item"):
+    with pytest.raises(PushError, match="needs a tag"):
         target("ghcr.io/example/demo", [])
 
 
@@ -73,7 +73,7 @@ def test_export_paths_and_metadata_use_manifest_fields(tmp_path: Path) -> None:
             "from": {"distro": "debian", "release": "lts"},
         }
     )
-    expected = tmp_path / f"demo-os_2.0{SUFFIX}"
+    expected = tmp_path / f"demo-os_2.0_amd64{SUFFIX}"
     assert _path(manifest, tmp_path) == expected
     annotations = _annotations(manifest)
     assert annotations["org.opencontainers.image.title"] == "Demo OS"

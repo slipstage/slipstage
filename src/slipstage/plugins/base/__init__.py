@@ -103,6 +103,12 @@ class Plugin(ABC):
         """
         return [*_listed_twice(steps), *self.rules(manifest, steps)]
 
+    async def missing(self, manifest: Manifest, steps: Mapping[str, Step]) -> set[str]:
+        """
+        Return the packages that can't be had for the manifest's architecture. The build skips them.
+        """
+        return set()
+
     def new(self, manifest: Manifest, steps: Mapping[str, Step]) -> Stage | None:
         """
         Return the plugin's own stage, built alongside the system, or None.

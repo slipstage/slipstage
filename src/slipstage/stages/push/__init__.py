@@ -1,16 +1,29 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-The push stage: uploads the exported disk to a registry as an OCI artifact and tags it. Needs no engine.
+The push stage: uploads the exported disk as an OCI artifact, or merges several architectures'. Needs no engine.
 """
 
+import asyncio
 from collections.abc import Sequence
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from slipstage.enums import Arch
 from slipstage.errors import PushError
 from slipstage.logger import logger
 from slipstage.manifest import Manifest
-from slipstage.registry import EMPTY_CONFIG, EMPTY_CONFIG_DATA, Client, Descriptor, Digest, Repository, Tag
+from slipstage.registry import (
+    CONFIG_MEDIA_TYPE,
+    Client,
+    Descriptor,
+    Digest,
+    Index,
+    Platform,
+    Reference,
+    Repository,
+    Tag,
+)
 from slipstage.registry import Manifest as ArtifactManifest
 from slipstage.stages.export import Slip
 from slipstage.stages.export.constants import MEDIA_TYPE
@@ -25,56 +38,124 @@ class Target(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     repository: Repository
-    tags: list[Tag] = Field(min_length=1)
+    tags: list[Tag] = Field(default=[], description="a merge adds the version its slips share")
+    sources: list[Reference] = Field(default=[], description="pushed slips to merge, instead of pushing one")
+
+    @model_validator(mode="after")
+    def _tagged(self) -> Self:
+        """
+        Reject a push without tags. A merge may still find the version.
+        """
+        if not self.tags and not self.sources:
+            msg = "needs a tag"
+            raise ValueError(msg)
+        return self
 
 
 class Pushed(BaseModel):
     """
-    The pushed artifact.
+    The pushed artifact or index.
     """
 
     model_config = ConfigDict(frozen=True)
 
     repository: Repository
     tags: list[Tag]
-    digest: Digest = Field(description="of the artifact's manifest, to pull exactly this disk")
+    digest: Digest = Field(description="of the manifest or index, to pull exactly this")
 
 
-def target(repository: str, tags: Sequence[str]) -> Target:
+def target(repository: str, tags: Sequence[str], sources: Sequence[str] = ()) -> Target:
     """
-    Check where to push, before anything slow. Raises PushError if the repository or a tag is invalid.
+    Check where to push, before anything slow. Raises PushError if the repository, a tag or a source is invalid.
     """
     try:
-        return Target.model_validate({"repository": repository, "tags": tags})
+        return Target.model_validate({"repository": repository, "tags": tags, "sources": sources})
     except ValidationError as exc:
         msg = "; ".join(f"{error['input']!r}: {error['msg'].removeprefix('Value error, ')}" for error in exc.errors())
         raise PushError(msg) from exc
+
+
+def with_version(version: str | None, tags: Sequence[str], arch: Arch | None = None) -> list[str]:
+    """
+    The version as a tag, ending in `arch` if that's set, and then `tags`.
+    """
+    if not version:
+        return list(tags)
+    # A tag can't have these
+    tag = version.replace("~", "-").replace("^", "-")
+    return list(dict.fromkeys([f"{tag}-{arch}" if arch else tag, *tags]))
 
 
 async def run(manifest: Manifest, slip: Slip, target: Target) -> Pushed:
     """
     Push `slip` to `target`. Raises RegistryError if the registry refuses, or PushError if the file can't be read.
     """
+    platform = Platform(architecture=manifest.arch).body()
+    config = Descriptor.of(platform, CONFIG_MEDIA_TYPE)
     layer = Descriptor(
         media_type=MEDIA_TYPE,
         digest=slip.digest,
         size=slip.size,
         annotations={f"{OCI}.title": slip.path.name},
     )
-    artifact = ArtifactManifest(artifact_type=ARTIFACT_TYPE, layers=[layer], annotations=_annotations(manifest))
+    artifact = ArtifactManifest(
+        artifact_type=ARTIFACT_TYPE, config=config, layers=[layer], annotations=_annotations(manifest)
+    )
     logger.info("pushing {} ({}) to {}", slip.path, slip.size.human_readable(), target.repository)
     try:
         async with Client.open(target.repository) as client:
-            await client.push_blob(EMPTY_CONFIG, EMPTY_CONFIG_DATA)
+            await client.push_blob(config, platform)
             await client.push_blob(layer, slip.path)
-            # Tags come last, so none ever names a disk that isn't there
-            for tag in target.tags:
-                pushed = await client.push_manifest(artifact, tag)
-                logger.info("pushed {}:{}", target.repository, tag)
+            return await _tag(client, artifact, target.tags)
     except OSError as exc:
         raise PushError(str(exc)) from exc
+
+
+async def merge(target: Target) -> Pushed:
+    """
+    Push an index of the target's sources, one per platform, under the version they share and the target's tags.
+
+    Raises PushError if they can't go together, or there's no tag.
+    """
+    async with Client.open(target.repository) as client:
+        slips = await asyncio.gather(*(_source(client, source) for source in target.sources))
+        platforms = [descriptor.platform for descriptor, _ in slips]
+        if len(set(platforms)) < len(platforms):
+            msg = f"{', '.join(target.sources)}: more than one is for the same architecture"
+            raise PushError(msg)
+        first, *others = [annotations for _, annotations in slips]
+        shared = {name: value for name, value in first.items() if all(each.get(name) == value for each in others)}
+        index = Index(artifact_type=ARTIFACT_TYPE, manifests=[each for each, _ in slips], annotations=shared)
+        tags = with_version(shared.get(f"{OCI}.version"), target.tags)
+        if not tags:
+            msg = f"{', '.join(target.sources)}: they share no version to use as the tag, so give one"
+            raise PushError(msg)
+        return await _tag(client, index, tags)
+
+
+async def _source(client: Client, reference: Reference) -> tuple[Descriptor, dict[str, str]]:
+    """
+    A pushed slip's entry in an index, with the platform from its config, and its annotations.
+    """
+    artifact, descriptor = await client.fetch_manifest(reference)
+    if (artifact.artifact_type, artifact.config.media_type) != (ARTIFACT_TYPE, CONFIG_MEDIA_TYPE):
+        msg = f"{client.repository} has no slip with an architecture at {reference}: push it again"
+        raise PushError(msg)
+    platform = Platform.model_validate_json(await client.fetch_blob(artifact.config))
+    logger.debug("{} is for {}", reference, platform.architecture)
+    entry = descriptor.model_copy(update={"platform": platform, "artifact_type": artifact.artifact_type})
+    return entry, artifact.annotations or {}
+
+
+async def _tag(client: Client, content: ArtifactManifest | Index, tags: list[Tag]) -> Pushed:
+    """
+    Push `content` under each tag. This comes last, so no tag ever names something that isn't there.
+    """
+    for tag in tags:
+        pushed = await client.push_manifest(content, tag)
+        logger.info("pushed {}:{}", client.repository, tag)
     logger.debug("digest: {}", pushed.digest)
-    return Pushed(repository=target.repository, tags=target.tags, digest=pushed.digest)
+    return Pushed(repository=client.repository, tags=tags, digest=pushed.digest)
 
 
 def _annotations(manifest: Manifest) -> dict[str, str]:
@@ -94,4 +175,4 @@ def _annotations(manifest: Manifest) -> dict[str, str]:
     return {f"{OCI}.{name}": value for name, value in annotations.items() if value}
 
 
-__all__ = ["Pushed", "Target", "run", "target"]
+__all__ = ["Pushed", "Target", "merge", "run", "target", "with_version"]

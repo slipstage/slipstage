@@ -8,9 +8,20 @@ from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from yarl import URL
 
-from slipstage.registry.constants import DOCKER_HUB, DOCKER_HUB_API, NAME_PATTERN, REGISTRY_PATTERN, TAG_PATTERN
+from slipstage.registry.constants import (
+    DOCKER_HUB,
+    DOCKER_HUB_API,
+    NAME_PATTERN,
+    REFERENCE_PATTERN,
+    REGISTRY_PATTERN,
+    TAG_PATTERN,
+)
 
 type Tag = Annotated[str, Field(pattern=TAG_PATTERN)]
+type Reference = Annotated[str, Field(pattern=REFERENCE_PATTERN)]
+"""
+A tag or a digest.
+"""
 
 
 class Repository(BaseModel):
@@ -49,4 +60,4 @@ class Repository(BaseModel):
         return f"{self.registry}/{self.name}"
 
 
-__all__ = ["Repository", "Tag"]
+__all__ = ["Reference", "Repository", "Tag"]

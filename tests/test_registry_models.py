@@ -33,7 +33,7 @@ def test_descriptor_hashes_bytes_and_manifest_uses_oci_aliases() -> None:
     descriptor = Descriptor.of(data, "application/octet-stream")
     assert descriptor.digest == f"sha256:{hashlib.sha256(data).hexdigest()}"
     assert descriptor.size == len(data)
-    artifact = Manifest(artifact_type="application/vnd.slipstage", layers=[descriptor])
+    artifact = Manifest(artifact_type="application/vnd.slipstage", config=descriptor, layers=[descriptor])
     body = artifact.body()
     assert b'"mediaType"' in body and b'"artifactType"' in body
     assert b'"digest"' in body

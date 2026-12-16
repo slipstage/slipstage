@@ -3,14 +3,31 @@
 The snap plugin, which seeds snaps for snapd to install on first boot.
 """
 
+import asyncio
 from collections.abc import Iterator, Mapping
-from typing import ClassVar, override
+from http import HTTPStatus
+from typing import ClassVar, Final, override
+
+from aiohttp import ClientError, ClientSession, ClientTimeout
+from pydantic import BaseModel, Field
+from yarl import URL
 
 from slipstage.enums import PluginName, Tool
 from slipstage.errors import Problem
+from slipstage.logger import logger
 from slipstage.manifest import Manifest, Step
 from slipstage.plugins.base import SYSTEM, Copy, Instruction, Mount, Plugin, Run, Stage, step_loc
 from slipstage.plugins.base.system import install
+
+STORE: Final = URL("https://api.snapcraft.io/v2/snaps/info")
+
+
+class _Info(BaseModel):
+    """
+    The snap store's answer for one snap and architecture.
+    """
+
+    releases: list[object] = Field(alias="channel-map")
 
 
 class SnapPlugin(Plugin):
@@ -30,6 +47,29 @@ class SnapPlugin(Plugin):
             first = next(iter(steps))
             message = f"snap steps need snapd, which {manifest.from_.distro} doesn't package itself"
             yield Problem(loc=step_loc(first), message=message)
+
+    @override
+    async def missing(self, manifest: Manifest, steps: Mapping[str, Step]) -> set[str]:
+        packages = sorted({package for step in steps.values() for package in step.packages})
+        query = {"architecture": str(manifest.arch), "fields": "revision"}
+
+        async def released(package: str) -> bool:
+            name = package.partition("//")[0]
+            async with store.get(STORE / name, params=query) as response:
+                match response.status:
+                    case HTTPStatus.OK:
+                        return bool(_Info.model_validate_json(await response.read()).releases)
+                    case status:
+                        # Only a 404 says there's no such snap
+                        return status != HTTPStatus.NOT_FOUND
+
+        async with ClientSession(headers={"Snap-Device-Series": "16"}, timeout=ClientTimeout(total=30)) as store:
+            try:
+                found = await asyncio.gather(*map(released, packages))
+            except (ClientError, TimeoutError) as exc:
+                logger.warning("can't ask the snap store which snaps there are for {}: {}", manifest.arch, exc)
+                return set()
+        return {package for package, there in zip(packages, found, strict=True) if not there}
 
     @override
     def new(self, manifest: Manifest, steps: Mapping[str, Step]) -> Stage:
