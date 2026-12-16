@@ -71,6 +71,11 @@ def test_manifest_rejects_an_unsupported_architecture() -> None:
         Manifest.from_yaml(text)
 
 
+def test_manifest_takes_keywords() -> None:
+    assert Manifest.from_yaml(YAML).keywords == []
+    assert Manifest.from_yaml(YAML + "keywords:\n  - GNOME\n  - Tiling WM\n").keywords == ["gnome", "tiling wm"]
+
+
 def test_manifest_takes_a_logo_and_requirements() -> None:
     assert (Manifest.from_yaml(YAML).requirements.memory, Manifest.from_yaml(YAML).requirements.storage) == (
         4 << 30,
@@ -87,12 +92,15 @@ def test_manifest_takes_a_logo_and_requirements() -> None:
     [
         ("logo: ../logo.png", "inside the manifest's folder"),
         ("logo: /logo.png", "inside the manifest's folder"),
-        ("requirements:\n  memory: 2GiB", "greater than or equal to 4294967296"),
-        ("requirements:\n  storage: 25 GB", "greater than or equal to 26843545600"),
+        ("requirements:\n  memory: 2GiB", "at least 4 GiB"),
+        ("requirements:\n  storage: 25 GB", "at least 25 GiB"),
         ("requirements:\n  memory: lots", "could not parse"),
         ("requirements:\n  cpu: 4", "Extra inputs"),
+        ("keywords:\n  - gnome, kde", "without commas"),
+        ("keywords:\n  - ' '", "without commas"),
+        ("keywords: gnome", "valid list"),
     ],
 )
-def test_manifest_rejects_a_bad_logo_or_requirements(field: str, message: str) -> None:
+def test_manifest_rejects_bad_store_fields(field: str, message: str) -> None:
     with pytest.raises(InvalidManifestError, match=message):
         Manifest.from_yaml(YAML + field + "\n")

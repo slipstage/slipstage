@@ -59,6 +59,7 @@ class Manifest(Model):
     summary: str | None = Field(default=None, min_length=1, max_length=79, description="one line")
     description: str
     license: str | None = Field(default=None, description="an SPDX expression")
+    keywords: list[str] = Field(default_factory=list, description="more words for a store's search to find it by")
     links: Links = Field(default_factory=Links)
     logo: PurePosixPath | None = Field(default=None, description="the picture stores show, next to slipstage.yaml")
     requirements: Requirements = Field(default_factory=Requirements)
@@ -85,6 +86,17 @@ class Manifest(Model):
         if parsed is None:
             raise PydanticCustomError(kind, message, {"reason": "it's empty"})
         return str(parsed.render())
+
+    @field_validator("keywords")
+    @classmethod
+    def _words(cls, keywords: list[str]) -> list[str]:
+        """
+        Lowercase each keyword. Reject an empty one, or one with a comma, which separates them when pushed.
+        """
+        if any(not keyword.strip() or "," in keyword for keyword in keywords):
+            msg = "give each keyword as its own item, without commas"
+            raise ValueError(msg)
+        return [keyword.lower() for keyword in keywords]
 
     @field_validator("logo")
     @classmethod

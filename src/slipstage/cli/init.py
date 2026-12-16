@@ -19,6 +19,9 @@ description: A bootable system built with slipstage
 # logo: logo.svg  # what stores show: svg, png, jpg or webp
 # license: GPL-3.0-or-later  # any SPDX expression
 
+# keywords:  # more words for a store's search to find it by
+#   - wayland
+
 # requirements:
 #   memory: 4GiB
 #   storage: 25GiB

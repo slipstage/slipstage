@@ -128,13 +128,15 @@ async def test_pushes_the_disk_and_tags_it_last(
     }
 
 
-async def test_pushes_the_logo_and_requirements(
+async def test_pushes_the_logo_keywords_and_requirements(
     registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # push reads the logo from the current folder. Named .png, but an SVG
     monkeypatch.chdir(tmp_path)
     (tmp_path / "logo.png").write_bytes(SVG)
-    manifest = make_manifest(summary="A desktop", logo="logo.png", requirements={"memory": "8GiB"})
+    manifest = make_manifest(
+        summary="A desktop", logo="logo.png", keywords=["gnome", "tiling wm"], requirements={"memory": "8GiB"}
+    )
     await push.run(manifest, slip, TARGET)
     pushed = json.loads(registry.manifests["latest"])
     [logo] = pushed["layers"][1:]
@@ -144,6 +146,7 @@ async def test_pushes_the_logo_and_requirements(
         pushed["annotations"]
         | {
             "io.github.slipstage.summary": "A desktop",
+            "io.github.slipstage.keywords": "gnome, tiling wm",
             "io.github.slipstage.requirements.memory": str(8 << 30),
             "io.github.slipstage.requirements.storage": str(25 << 30),
         }

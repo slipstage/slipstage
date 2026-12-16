@@ -191,7 +191,7 @@ def _logo(manifest: Manifest) -> list[tuple[Descriptor, bytes]]:
 
 def _annotations(manifest: Manifest) -> dict[str, str]:
     """
-    The system's description, named as in slipstage.yaml. A link's URLs are separated by spaces.
+    The system's description, named as in slipstage.yaml. A link's URLs are separated by spaces, keywords by commas.
 
     Has no time of push, so the same disk always has the same digest.
     """
@@ -202,6 +202,7 @@ def _annotations(manifest: Manifest) -> dict[str, str]:
         "description": manifest.description,
         "version": manifest.version,
         "license": manifest.license,
+        "keywords": ", ".join(manifest.keywords),
         **{f"links.{name}": " ".join(map(str, urls)) for name, urls in links.items()},
         **{f"requirements.{name}": size for name, size in manifest.requirements.model_dump().items()},
     }
