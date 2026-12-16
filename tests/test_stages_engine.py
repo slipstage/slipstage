@@ -114,7 +114,8 @@ async def test_export_compresses_the_disk(
     assert exported.digest == f"sha256:{hashlib.sha256(exported.path.read_bytes()).hexdigest()}"
     assert repart.queries[f"GET {CONTAINER}/archive"] == {"path": "/run/slipstage/out/disk.raw"}
     assert repart.requests[-1] == f"DELETE {CONTAINER}"
-    assert (await export.find(manifest, out)).digest == exported.digest
+    found = await export.find(manifest, out)
+    assert (found.digest, found.disk_size) == (exported.digest, len(raw))
 
 
 async def test_export_leaves_nothing_behind_when_it_fails(
@@ -155,6 +156,9 @@ async def test_export_removes_a_half_written_file(
 
 async def test_find_wants_a_built_disk(make_manifest: MakeManifest, tmp_path: Path) -> None:
     with pytest.raises(ExportError, match="build it first"):
+        await export.find(make_manifest(), tmp_path)
+    (tmp_path / "my-os_amd64.slip").write_bytes(b"not zstd")
+    with pytest.raises(ExportError, match="isn't a slip"):
         await export.find(make_manifest(), tmp_path)
 
 

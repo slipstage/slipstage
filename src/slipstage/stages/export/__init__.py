@@ -37,6 +37,7 @@ class Slip(BaseModel):
     path: Path
     digest: str = Field(description="sha256 of the compressed file, used as the artifact layer's digest")
     size: ByteSize
+    disk_size: ByteSize = Field(description="of the raw disk, which is what it takes on a drive")
 
 
 class Exported(Slip):
@@ -45,7 +46,6 @@ class Exported(Slip):
     """
 
     disk_digest: str = Field(description="sha256 of the raw disk, the same however it is compressed")
-    disk_size: ByteSize
 
 
 async def run(connection: Connection, manifest: Manifest, disk: Disk, directory: Path) -> Exported:
@@ -80,13 +80,14 @@ async def find(manifest: Manifest, directory: Path) -> Slip:
     """
     path = _path(manifest, directory)
     try:
-        return Slip(path=path, size=ByteSize(path.stat().st_size), digest=await asyncio.to_thread(_digest, path))
+        digest, disk_size = await asyncio.gather(asyncio.to_thread(_digest, path), asyncio.to_thread(_disk_size, path))
     except FileNotFoundError as exc:
         msg = f"no {path}: build it first"
         raise ExportError(msg) from exc
     except OSError as exc:
         msg = f"can't read {path}: {exc}"
         raise ExportError(msg) from exc
+    return Slip(path=path, size=ByteSize(path.stat().st_size), digest=digest, disk_size=disk_size)
 
 
 def _path(manifest: Manifest, directory: Path) -> Path:
@@ -155,6 +156,20 @@ def _compress(body: _Body, partial: Path) -> tuple[str, int]:
                 disk.update(chunk)
                 out.write(chunk)
     return f"sha256:{disk.hexdigest()}", member.size
+
+
+def _disk_size(path: Path) -> ByteSize:
+    """
+    The raw disk's size, from the seek table at the end of the file. Raises ExportError if it has none.
+    """
+    if not SeekableZstdFile.is_seekable_format_file(path):
+        msg = f"{path} isn't a slip: export it again"
+        raise ExportError(msg)
+    with SeekableZstdFile(path) as file:
+        info = file.seek_table_info
+    # Only None once the file is closed
+    assert info is not None
+    return ByteSize(info[2])
 
 
 def _digest(path: Path) -> str:

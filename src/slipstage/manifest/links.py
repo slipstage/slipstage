@@ -20,19 +20,15 @@ class Links(Model):
     URLs about the system that installers can show.
     """
 
-    website: list[HttpUrl] = Field(
-        default_factory=list, min_length=1, description="becomes org.opencontainers.image.url"
-    )
+    website: list[HttpUrl] = Field(default_factory=list, min_length=1)
     source_code: list[HttpUrl] = Field(
         default_factory=list,
         min_length=1,
         alias="source-code",
-        description="becomes org.opencontainers.image.source",
+        description="the first one also becomes org.opencontainers.image.source, which GitHub links packages with",
     )
     issues: list[HttpUrl] = Field(default_factory=list, min_length=1)
-    contact: list[EmailStr | HttpUrl] = Field(
-        default_factory=list, min_length=1, description="becomes org.opencontainers.image.authors"
-    )
+    contact: list[EmailStr | HttpUrl] = Field(default_factory=list, min_length=1)
     changelog: list[HttpUrl] = Field(default_factory=list, min_length=1)
 
     @field_validator("*", mode="before")

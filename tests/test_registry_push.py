@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from aiohttp import web
-from conftest import MakeManifest
+from conftest import SVG, MakeManifest, write_slip
 from pytest_aiohttp import AiohttpServer
 from yarl import URL
 
@@ -85,9 +85,10 @@ async def registry(aiohttp_server: AiohttpServer, monkeypatch: pytest.MonkeyPatc
 
 @pytest.fixture
 def slip(tmp_path: Path) -> Slip:
-    path = tmp_path / "my-os.slip"
-    path.write_bytes(b"compressed disk")
-    return Slip.model_validate({"path": path, "digest": sha256(path.read_bytes()), "size": path.stat().st_size})
+    path = write_slip(tmp_path / "my-os.slip", b"raw disk")
+    return Slip.model_validate(
+        {"path": path, "digest": sha256(path.read_bytes()), "size": path.stat().st_size, "disk_size": 8}
+    )
 
 
 def sha256(data: bytes) -> str:
@@ -104,20 +105,50 @@ async def test_pushes_the_disk_and_tags_it_last(
     registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest
 ) -> None:
     pushed = await push.run(make_manifest(version="1.0", license="MIT"), slip, TARGET)
-    assert registry.blobs == {CONFIG: PLATFORM, slip.digest: b"compressed disk"}
+    assert registry.blobs == {CONFIG: PLATFORM, slip.digest: slip.path.read_bytes()}
     assert registry.manifests["1.0"] == registry.manifests["latest"]
     assert pushed.digest == sha256(registry.manifests["latest"])
     assert registry.requests[-2:] == [f"PUT /v2/owner/my-os/manifests/{tag}" for tag in ("1.0", "latest")]
     manifest = json.loads(registry.manifests["latest"])
     assert manifest["artifactType"] == "application/vnd.slipstage"
     assert manifest["config"]["mediaType"] == "application/vnd.oci.image.config.v1+json"
-    assert manifest["layers"][0]["annotations"] == {"org.opencontainers.image.title": "my-os.slip"}
-    assert manifest["annotations"] == {
-        "org.opencontainers.image.title": "My OS",
-        "org.opencontainers.image.description": "test",
-        "org.opencontainers.image.version": "1.0",
-        "org.opencontainers.image.licenses": "MIT",
+    assert manifest["layers"][0]["annotations"] == {
+        "org.opencontainers.image.title": "my-os.slip",
+        "io.github.slipstage.title": "my-os.slip",
+        "io.github.slipstage.role": "disk",
+        "io.github.slipstage.disk.size": "8",
     }
+    assert manifest["annotations"] == {
+        "io.github.slipstage.name": "My OS",
+        "io.github.slipstage.description": "test",
+        "io.github.slipstage.version": "1.0",
+        "io.github.slipstage.license": "MIT",
+        "io.github.slipstage.requirements.memory": str(4 << 30),
+        "io.github.slipstage.requirements.storage": str(25 << 30),
+    }
+
+
+async def test_pushes_the_logo_and_requirements(
+    registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # push reads the logo from the current folder. Named .png, but an SVG
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "logo.png").write_bytes(SVG)
+    manifest = make_manifest(summary="A desktop", logo="logo.png", requirements={"memory": "8GiB"})
+    await push.run(manifest, slip, TARGET)
+    pushed = json.loads(registry.manifests["latest"])
+    [logo] = pushed["layers"][1:]
+    assert (logo["mediaType"], logo["annotations"]) == ("image/svg+xml", {"io.github.slipstage.role": "logo"})
+    assert registry.blobs[logo["digest"]] == SVG
+    assert (
+        pushed["annotations"]
+        | {
+            "io.github.slipstage.summary": "A desktop",
+            "io.github.slipstage.requirements.memory": str(8 << 30),
+            "io.github.slipstage.requirements.storage": str(25 << 30),
+        }
+        == pushed["annotations"]
+    )
 
 
 async def test_merges_by_the_platform_each_slip_has(
@@ -148,7 +179,12 @@ async def test_merges_by_the_platform_each_slip_has(
             for number, arch in enumerate(("amd64", "arm64"))
         ],
         # The descriptions differ, so the index has none
-        "annotations": {"org.opencontainers.image.title": "My OS", "org.opencontainers.image.version": "1.0"},
+        "annotations": {
+            "io.github.slipstage.name": "My OS",
+            "io.github.slipstage.version": "1.0",
+            "io.github.slipstage.requirements.memory": str(4 << 30),
+            "io.github.slipstage.requirements.storage": str(25 << 30),
+        },
     }
 
 
@@ -200,7 +236,7 @@ def test_rejects_a_bad_source() -> None:
 
 
 async def test_skips_blobs_the_registry_has(registry: FakeRegistry, slip: Slip, make_manifest: MakeManifest) -> None:
-    registry.blobs = {CONFIG: PLATFORM, slip.digest: b"compressed disk"}
+    registry.blobs = {CONFIG: PLATFORM, slip.digest: slip.path.read_bytes()}
     await push.run(make_manifest(), slip, TARGET)
     assert not [call for call in registry.requests if call.startswith("POST")]
 
@@ -254,8 +290,8 @@ async def test_refuses_a_blob_stored_under_another_digest(
 async def test_reports_a_registry_that_is_down(
     slip: Slip, make_manifest: MakeManifest, monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
 ) -> None:
-    monkeypatch.setattr(retry, "RETRY_DELAYS", ())
     monkeypatch.setattr(Repository, "origin", lambda _: URL(f"http://127.0.0.1:{unused_tcp_port}"))
+    monkeypatch.setattr(retry, "RETRY_DELAYS", ())
     with pytest.raises(RegistryError, match=r"127\.0\.0\.1"):
         await push.run(make_manifest(), slip, TARGET)
 

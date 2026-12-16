@@ -6,9 +6,10 @@ The check stage. Finds and validates the manifest, then applies every plugin's r
 from pathlib import Path
 
 from slipstage.enums import Arch
-from slipstage.errors import InvalidManifestError, ManifestError
+from slipstage.errors import InvalidManifestError, ManifestError, Problem
 from slipstage.logger import logger
 from slipstage.manifest import Manifest
+from slipstage.manifest.logo import media_type
 from slipstage.plugins import in_use
 from slipstage.stages.check.constants import MANIFEST_NAMES
 
@@ -47,8 +48,24 @@ def check(manifest: Manifest, source: Path) -> None:
     Apply every plugin's rules to a manifest.
     """
     problems = [problem for plugin, steps in in_use(manifest) for problem in plugin.check(manifest, steps)]
+    problems += _logo(manifest, source)
     if problems:
         raise InvalidManifestError(problems, source=source)
+
+
+def _logo(manifest: Manifest, source: Path) -> list[Problem]:
+    """
+    The logo's problems, if there's one: it's missing, or it isn't a picture stores show.
+    """
+    if not manifest.logo:
+        return []
+    try:
+        media_type((source.parent / manifest.logo).read_bytes())
+    except OSError:
+        return [Problem(loc=("logo",), message=f"can't read {manifest.logo} next to {source.name}")]
+    except ValueError as exc:
+        return [Problem(loc=("logo",), message=str(exc))]
+    return []
 
 
 def run(directory: Path, arch: Arch | None = None) -> tuple[Path, Manifest]:
@@ -59,13 +76,5 @@ def run(directory: Path, arch: Arch | None = None) -> tuple[Path, Manifest]:
     logger.debug("reading {}", path)
     manifest = load(path, arch)
     check(manifest, source=path)
-    logger.info(
-        "checked {}: {} on {} {} for {}, {} steps",
-        path,
-        manifest.name,
-        manifest.from_.distro,
-        manifest.from_.release,
-        manifest.arch,
-        len(manifest.build),
-    )
+    logger.info("{} is valid", path.name)
     return path, manifest

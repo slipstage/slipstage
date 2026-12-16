@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from conftest import write_slip
 from pytest_subprocess import FakeProcess
 from rich.console import Console
 from rich.text import Text
@@ -160,7 +161,7 @@ def test_clean_uses_the_engine_asked_for(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_push_tags_the_disk(
     project: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], tags: list[str]
 ) -> None:
-    (project / "my-cool-os_0.1_amd64.slip").write_bytes(b"disk")
+    write_slip(project / "my-cool-os_0.1_amd64.slip", b"disk")
     pushed: list[str] = []
 
     async def push(_manifest: Manifest, _slip: object, target: Any) -> SimpleNamespace:
@@ -175,7 +176,7 @@ def test_push_tags_the_disk(
 
 
 def test_push_pushes_the_architecture_asked_for(project: Path) -> None:
-    (project / "my-cool-os_0.1_amd64.slip").write_bytes(b"disk")
+    write_slip(project / "my-cool-os_0.1_amd64.slip", b"disk")
     result = runner.invoke(app, ["push", "ghcr.io/owner/os", "--arch", "arm64"])
     assert isinstance(result.exception, ExportError)
     assert "my-cool-os_0.1_arm64.slip" in str(result.exception)

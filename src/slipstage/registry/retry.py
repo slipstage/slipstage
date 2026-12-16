@@ -24,8 +24,8 @@ def retried[**P, T](call: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]
         for delay in RETRY_DELAYS:
             try:
                 return await call(*args, **kwargs)
-            except (ClientError, RegistryUnavailableError) as exc:
-                logger.warning("{}; trying again in {}s", exc, delay)
+            except (ClientError, RegistryUnavailableError) as error:
+                logger.warning("{}; trying again in {}s", error, delay)
                 await asyncio.sleep(delay)
         return await call(*args, **kwargs)
 

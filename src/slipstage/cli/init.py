@@ -16,7 +16,12 @@ TEMPLATE: Final = """\
 name: {name}
 version: 0.1
 description: A bootable system built with slipstage
+# logo: logo.svg  # what stores show: svg, png, jpg or webp
 # license: GPL-3.0-or-later  # any SPDX expression
+
+# requirements:
+#   memory: 4GiB
+#   storage: 25GiB
 
 # links:
 #   website: https://example.com

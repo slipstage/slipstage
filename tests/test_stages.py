@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from conftest import SVG
 
 from slipstage.errors import ExportError, InvalidManifestError, ManifestError, PushError
 from slipstage.manifest import Manifest
@@ -69,17 +70,28 @@ def test_export_paths_and_metadata_use_manifest_fields(tmp_path: Path) -> None:
             "version": "2.0",
             "description": "demo",
             "license": "MIT",
-            "links": {"website": "https://example.com", "source-code": "https://github.com/example/demo"},
+            "links": {
+                "website": ["https://example.com", "https://example.org"],
+                "source-code": "https://github.com/example/demo",
+                "contact": "me@example.com",
+            },
             "from": {"distro": "debian", "release": "lts"},
         }
     )
     expected = tmp_path / f"demo-os_2.0_amd64{SUFFIX}"
     assert _path(manifest, tmp_path) == expected
-    annotations = _annotations(manifest)
-    assert annotations["org.opencontainers.image.title"] == "Demo OS"
-    assert annotations["org.opencontainers.image.licenses"] == "MIT"
-    assert annotations["org.opencontainers.image.url"] == "https://example.com/"
-    assert annotations["org.opencontainers.image.source"] == "https://github.com/example/demo"
+    assert _annotations(manifest) == {
+        "io.github.slipstage.name": "Demo OS",
+        "io.github.slipstage.description": "demo",
+        "io.github.slipstage.version": "2.0",
+        "io.github.slipstage.license": "MIT",
+        "io.github.slipstage.links.website": "https://example.com/ https://example.org/",
+        "io.github.slipstage.links.source-code": "https://github.com/example/demo",
+        "io.github.slipstage.links.contact": "me@example.com",
+        "io.github.slipstage.requirements.memory": str(4 << 30),
+        "io.github.slipstage.requirements.storage": str(25 << 30),
+        "org.opencontainers.image.source": "https://github.com/example/demo",
+    }
     assert Repository.model_validate("ghcr.io/example/demo").name == "example/demo"
 
 
@@ -89,3 +101,27 @@ def test_export_find_reports_missing_disk(tmp_path: Path) -> None:
     )
     with pytest.raises(ExportError, match="build it first"):
         asyncio.run(find(manifest, tmp_path))
+
+
+def test_check_stage_wants_the_logo(tmp_path: Path) -> None:
+    source = tmp_path / "slipstage.yaml"
+    source.write_text(
+        "name: Demo\ndescription: test\nfrom:\n  distro: debian\n  release: lts\nlogo: logo.png\n",
+        encoding="utf-8",
+    )
+    logo = tmp_path / "logo.png"
+    for data, message in [
+        (None, "can't read logo.png next to slipstage.yaml"),
+        (b"GIF89a\x01\x00\x01\x00", "it's image/gif, and stores show image/jpeg, image/png"),
+        (b"", "it's not a picture"),
+    ]:
+        if data is not None:
+            logo.write_bytes(data)
+        with pytest.raises(InvalidManifestError) as error:
+            run(tmp_path)
+        [problem] = error.value.problems
+        assert problem.loc == ("logo",)
+        assert problem.message.startswith(message)
+    # The contents decide, not the name
+    logo.write_bytes(SVG)
+    assert run(tmp_path)[1].logo

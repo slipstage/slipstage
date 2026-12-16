@@ -23,10 +23,11 @@ Example ``slipstage.yaml``:
 
 import re
 from functools import cached_property
-from typing import Annotated, Self
+from pathlib import PurePosixPath
+from typing import Self
 
 from license_expression import ExpressionError, get_spdx_licensing
-from pydantic import AfterValidator, Field, ValidationError, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from ruamel.yaml import YAML
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
@@ -36,26 +37,9 @@ from slipstage.enums import Arch, PluginName
 from slipstage.errors import InvalidManifestError, Loc, Problem
 from slipstage.manifest.base import Model
 from slipstage.manifest.links import Links
+from slipstage.manifest.requirements import Requirements
 from slipstage.manifest.source import Source
 from slipstage.manifest.steps import AnyStep, AptStep, DnfStep, FlatpakStep, PacmanStep, SnapStep, Step, StepName
-
-type Build = dict[StepName, AnyStep]
-"""
-Named steps, in document order. Each plugin runs its steps in this order.
-"""
-
-
-def _spdx(expression: str) -> str:
-    """
-    Validate and normalise an SPDX license expression, so `gpl-3.0-or-later` becomes `GPL-3.0-or-later`.
-    """
-    try:
-        parsed = get_spdx_licensing().parse(expression, validate=True, strict=True)
-    except ExpressionError as exc:
-        raise PydanticCustomError("spdx", "not an SPDX license expression: {reason}", {"reason": str(exc)}) from exc  # noqa: EM101
-    if parsed is None:
-        raise PydanticCustomError("spdx", "not an SPDX license expression: it's empty")  # noqa: EM101
-    return str(parsed.render())
 
 
 class Manifest(Model):
@@ -70,17 +54,48 @@ class Manifest(Model):
         default=None,
         max_length=64,
         pattern=r"^[A-Za-z0-9.~^-]+$",
-        description="becomes org.opencontainers.image.version",
+        description="also a tag when pushed",
     )
     summary: str | None = Field(default=None, min_length=1, max_length=79, description="one line")
-    description: str = Field(description="becomes org.opencontainers.image.description")
-    license: Annotated[str, AfterValidator(_spdx)] | None = Field(
-        default=None, description="becomes org.opencontainers.image.licenses"
-    )
+    description: str
+    license: str | None = Field(default=None, description="an SPDX expression")
     links: Links = Field(default_factory=Links)
+    logo: PurePosixPath | None = Field(default=None, description="the picture stores show, next to slipstage.yaml")
+    requirements: Requirements = Field(default_factory=Requirements)
     from_: Source = Field(alias="from")
     arch: Arch = Arch.AMD64
-    build: Build = Field(default_factory=dict, description="named steps, or none to build just the base")
+    build: dict[StepName, AnyStep] = Field(
+        default_factory=dict,
+        description="named steps, or none to build just the base. Each plugin runs its steps in document order",
+    )
+
+    @field_validator("license")
+    @classmethod
+    def _spdx(cls, expression: str | None) -> str | None:
+        """
+        Validate and normalise an SPDX license expression, so `gpl-3.0-or-later` becomes `GPL-3.0-or-later`.
+        """
+        if expression is None:
+            return None
+        kind, message = "spdx", "not an SPDX license expression: {reason}"
+        try:
+            parsed = get_spdx_licensing().parse(expression, validate=True, strict=True)
+        except ExpressionError as exc:
+            raise PydanticCustomError(kind, message, {"reason": str(exc)}) from exc
+        if parsed is None:
+            raise PydanticCustomError(kind, message, {"reason": "it's empty"})
+        return str(parsed.render())
+
+    @field_validator("logo")
+    @classmethod
+    def _inside(cls, path: PurePosixPath | None) -> PurePosixPath | None:
+        """
+        Reject a logo outside the manifest's folder.
+        """
+        if path and (path.is_absolute() or ".." in path.parts):
+            msg = "give a path inside the manifest's folder"
+            raise ValueError(msg)
+        return path
 
     @model_validator(mode="after")
     def _found(self) -> Self:
@@ -89,9 +104,10 @@ class Manifest(Model):
         """
         platforms = self.from_.base.platforms
         if self.arch not in platforms:
+            kind, message = "Not-Found", "{distro} for {arch} not found; {distro} has {arches}"
             raise PydanticCustomError(
-                "Not-Found",  # noqa: EM101
-                "{distro} for {arch} not found; {distro} has {arches}",
+                kind,
+                message,
                 {"distro": str(self.from_.distro), "arch": str(self.arch), "arches": ", ".join(sorted(platforms))},
             )
         return self
@@ -168,12 +184,12 @@ def _yaml_loc(loc: Loc) -> Loc:
 __all__ = [
     "AnyStep",
     "AptStep",
-    "Build",
     "DnfStep",
     "FlatpakStep",
     "Links",
     "Manifest",
     "PacmanStep",
+    "Requirements",
     "SnapStep",
     "Source",
     "Step",

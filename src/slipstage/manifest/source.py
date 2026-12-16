@@ -33,9 +33,10 @@ class Source(Model):
         Reject a release the distro isn't published for.
         """
         if self.release not in self.base.releases:
+            kind, message = "Not-Found", "{distro}:{release} not found; {distro} has {releases}"
             raise PydanticCustomError(
-                "Not-Found",  # noqa: EM101
-                "{distro}:{release} not found; {distro} has {releases}",
+                kind,
+                message,
                 {
                     "distro": str(self.distro),
                     "releases": ", ".join(r for r in Release if r in self.base.releases),

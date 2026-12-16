@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 from aiohttp import web
 from pytest_aiohttp import AiohttpServer
+from pyzstd import SeekableZstdFile
 from yarl import URL
 
 from slipstage.engine.api import Api
@@ -21,6 +22,17 @@ from slipstage.manifest import Manifest
 from slipstage.plugins import snap
 
 type MakeManifest = Callable[..., Manifest]
+
+
+# A logo
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>\n'
+
+
+def write_slip(path: Path, disk: bytes) -> Path:
+    """Write `disk` as a slip, which is seekable zstd."""
+    with SeekableZstdFile(path, "w") as file:
+        file.write(disk)
+    return path
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +57,11 @@ def make_manifest() -> MakeManifest:
     """Make a manifest from a minimal valid one and the fields a test is about."""
 
     def make(**fields: Any) -> Manifest:
-        minimal = {"name": "My OS", "description": "test", "from": {"distro": "debian", "release": "lts"}}
+        minimal = {
+            "name": "My OS",
+            "description": "test",
+            "from": {"distro": "debian", "release": "lts"},
+        }
         return Manifest.model_validate(minimal | fields)
 
     return make
