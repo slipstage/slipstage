@@ -4,6 +4,7 @@ Build a Containerfile through the engine's `/build` API. The same request works 
 """
 
 import base64
+import json
 from collections.abc import AsyncGenerator
 
 from aiodocker import DockerError
@@ -30,6 +31,8 @@ async def build(connection: Connection, containerfile: str, tag: str, *, no_cach
         "dockerfile": "Containerfile",
         "t": tag,
         "nocache": "1" if no_cache else "0",
+        # Docker gzips new layers by default, for a push that never comes: the disk stage only mounts the image
+        "outputs": json.dumps([{"Type": "moby", "Attrs": {"compression": "uncompressed"}}]),
     }
     logger.info("building {} with {}", tag, connection.engine)
     logger.debug("build parameters: {}", parameters)

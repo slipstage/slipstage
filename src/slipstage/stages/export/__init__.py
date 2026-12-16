@@ -15,7 +15,7 @@ from aiodocker import DockerError
 from aiodocker.types import JSONObject
 from aiohttp import StreamReader
 from pydantic import BaseModel, ByteSize, ConfigDict, Field
-from pyzstd import SeekableZstdFile
+from pyzstd import CParameter, SeekableZstdFile
 
 from slipstage.engine.cleanup import remove
 from slipstage.engine.client import Connection
@@ -24,7 +24,7 @@ from slipstage.logger import logger
 from slipstage.manifest import Manifest
 from slipstage.stages.disk import Disk
 from slipstage.stages.disk.constants import LABEL
-from slipstage.stages.export.constants import CHUNK_SIZE, FRAME_SIZE, SUFFIX
+from slipstage.stages.export.constants import CHUNK_SIZE, FRAME_SIZE, JOB_SIZE, SUFFIX, WORKERS
 
 
 class Slip(BaseModel):
@@ -143,15 +143,19 @@ def _write(body: _Body, path: Path) -> Exported:
 def _compress(body: _Body, partial: Path) -> tuple[str, int]:
     """
     Compress the disk from the archive's tar into seekable zstd at the default level. Returns its sha256 and size.
+
+    The output is the same however many cores compress it.
     """
+    options: dict[int, int] = {CParameter.nbWorkers: WORKERS, CParameter.jobSize: JOB_SIZE}
     disk = hashlib.sha256()
-    with tarfile.open(fileobj=body, mode="r|") as tar:
+    # tarfile reads 10 KiB at a time by default, and each read waits on the event loop
+    with tarfile.open(fileobj=body, mode="r|", bufsize=CHUNK_SIZE) as tar:
         member = tar.next()
         source = tar.extractfile(member) if member else None
         if member is None or source is None:
             msg = "the disk's archive holds no file"
             raise ExportError(msg)
-        with SeekableZstdFile(partial, "w", max_frame_content_size=FRAME_SIZE) as out:
+        with SeekableZstdFile(partial, "w", level_or_option=options, max_frame_content_size=FRAME_SIZE) as out:
             while chunk := source.read(CHUNK_SIZE):
                 disk.update(chunk)
                 out.write(chunk)
