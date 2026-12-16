@@ -32,7 +32,10 @@ class Api(Docker):
         """
         Stream `path` from `container` as a tar. `get_archive()` reads it all into memory, too much for a disk.
         """
-        async with self._open(f"containers/{container}/archive", "GET", params={"path": path}) as response:
+        # Docker gzips the archive if the client accepts it, on one core and slower than everything after it
+        headers = {"Accept-Encoding": "identity"}
+        url = f"containers/{container}/archive"
+        async with self._open(url, "GET", params={"path": path}, headers=headers) as response:
             yield response.content
 
     @asynccontextmanager
