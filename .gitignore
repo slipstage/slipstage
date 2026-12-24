@@ -19,3 +19,6 @@ ENV/
 /build/
 /dist/
 *.egg-info/
+
+# Built snaps
+*.snap

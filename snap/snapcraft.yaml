@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: slipstage
+base: core26
+version: "0.1.0"
+
+summary: builds bootable linux desktop disks, called slips
+description: |
+  slipstage turns a slipstage.yaml into a slip: a bootable linux desktop
+  disk with the distribution and the apps you choose.
+
+grade: stable
+confinement: strict
+license: AGPL-3.0-or-later
+source-code: https://github.com/slipstage/slipstage
+
+platforms:
+  amd64:
+    build-on:
+      - amd64
+    build-for:
+      - amd64
+  arm64:
+    build-on:
+      - arm64
+    build-for:
+      - arm64
+
+apps:
+  slipstage:
+    command: bin/slipstage
+    plugs:
+      - home
+      - network
+      - docker
+      - podman
+      - docker-config
+      - containers-config
+      - slipstage-state
+    environment:
+      PYTHONNOUSERSITE: "1"
+
+plugs:
+  docker-config:
+    interface: personal-files
+    read:
+      - $HOME/.docker
+  containers-config:
+    interface: personal-files
+    read:
+      - $HOME/.config/containers
+  slipstage-state:
+    interface: personal-files
+    write:
+      - $HOME/.local/state/slipstage
+
+parts:
+  slipstage:
+    plugin: uv
+    source: .
+    uv-extras:
+      - cli
+    build-snaps:
+      - astral-uv
+    stage-packages:
+      - libpython3.14-minimal
+      - libpython3.14-stdlib
+      - python3-minimal
+      - python3.14-minimal
+    override-build: |
+      craftctl default
+      ln -sfn python3 "$CRAFT_PART_INSTALL/bin/python"
