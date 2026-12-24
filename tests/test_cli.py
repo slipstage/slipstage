@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 from conftest import write_slip
-from pytest_subprocess import FakeProcess
 from rich.console import Console
 from rich.text import Text
 from typer.testing import CliRunner
@@ -205,31 +204,82 @@ def test_push_wants_a_tag_without_a_version(project: Path) -> None:
     assert "--tag" in Text.from_ansi(result.stderr).plain
 
 
-@pytest.mark.parametrize(
-    ("arguments", "command"),
-    [
-        (["login", "ghcr.io"], ["podman", "login", "ghcr.io"]),
-        (
-            ["login", "ghcr.io", "-u", "alice", "--password-stdin", "--engine", "docker"],
-            ["docker", "login", "--username=alice", "--password-stdin", "ghcr.io"],
-        ),
-        (["logout", "ghcr.io"], ["podman", "logout", "ghcr.io"]),
-    ],
-)
-@pytest.mark.parametrize("status", [0, 125])
-def test_auth_runs_the_engine(fp: FakeProcess, arguments: list[str], command: list[str], status: int) -> None:
-    fp.register(command, returncode=status)
-    assert runner.invoke(app, ["auth", *arguments]).exit_code == status
+@pytest.fixture
+def logins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The auth file `auth login` writes, as the snap names one with REGISTRY_AUTH_FILE."""
+    path = tmp_path / "auth.json"
+    monkeypatch.setenv("REGISTRY_AUTH_FILE", str(path))
+    return path
+
+
+def stored(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text())
+
+
+def test_auth_login_stores_the_password(logins: Path) -> None:
+    result = runner.invoke(app, ["auth", "login", "ghcr.io", "-u", "muqtadir", "--password-stdin"], input="secret\n")
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "logged in to ghcr.io\n"
+    assert stored(logins) == {"auths": {"ghcr.io": {"auth": base64.b64encode(b"muqtadir:secret").decode()}}}
+    # A login is only for its owner
+    assert logins.stat().st_mode & 0o777 == 0o600
+
+
+def test_auth_login_asks_for_username_and_password(logins: Path) -> None:
+    result = runner.invoke(app, ["auth", "login", "ghcr.io"], input="muqtadir\nsecret\n")
+    assert result.exit_code == 0, result.output
+    assert stored(logins)["auths"]["ghcr.io"] == {"auth": base64.b64encode(b"muqtadir:secret").decode()}
+
+
+def test_auth_login_keeps_every_other_entry(logins: Path) -> None:
+    other = base64.b64encode(b"bob:other").decode()
+    logins.write_text(json.dumps({"auths": {"quay.io": {"auth": other}}, "credHelpers": {"ghcr.io": "keyring"}}))
+    result = runner.invoke(app, ["auth", "login", "ghcr.io", "-u", "muqtadir", "--password-stdin"], input="secret\n")
+    assert result.exit_code == 0, result.output
+    assert stored(logins)["auths"]["quay.io"] == {"auth": other}
+    # A helper for the registry is asked before the file, hiding the login just stored
+    assert stored(logins)["credHelpers"] == {}
+
+
+def test_auth_login_is_found_by_status_and_removed_by_logout(logins: Path) -> None:
+    runner.invoke(app, ["auth", "login", "ghcr.io", "-u", "muqtadir", "--password-stdin"], input="secret\n")
+    status = runner.invoke(app, ["auth", "status"])
+    assert status.exit_code == 0, status.output
+    assert status.stdout == "ghcr.io: logged in as muqtadir\n"
+    result = runner.invoke(app, ["auth", "logout", "ghcr.io"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "logged out of ghcr.io\n"
+    assert stored(logins) == {"auths": {}}
+
+
+def test_auth_logout_without_a_login(logins: Path) -> None:
+    assert isinstance(runner.invoke(app, ["auth", "logout", "ghcr.io"]).exception, RegistryError)
+
+
+def test_auth_login_wants_the_password_on_stdin(logins: Path) -> None:
+    result = runner.invoke(app, ["auth", "login", "ghcr.io", "-u", "muqtadir", "--password-stdin"], input="")
+    assert isinstance(result.exception, RegistryError)
+
+
+def test_auth_login_never_shows_the_password(logins: Path) -> None:
+    result = runner.invoke(
+        app, ["auth", "login", "ghcr.io", "-u", "muqtadir", "--password-stdin"], input="s3cret-value\n"
+    )
+    assert result.exit_code == 0, result.output
+    assert "s3cret-value" not in result.output
+    # Only its owner can read the file, and the login in it is the standard base64 form
+    assert logins.stat().st_mode & 0o077 == 0
+    assert stored(logins)["auths"]["ghcr.io"] == {"auth": base64.b64encode(b"muqtadir:s3cret-value").decode()}
 
 
 def test_auth_status_lists_logins_past_a_broken_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    auth = base64.b64encode(b"alice:secret").decode()
+    auth = base64.b64encode(b"muqtadir:secret").decode()
     path = tmp_path / "auth.json"
     path.write_text(json.dumps({"auths": {"quay.io": {"auth": auth}}, "credHelpers": {"ghcr.io": "slipstage-missing"}}))
     monkeypatch.setenv("REGISTRY_AUTH_FILE", str(path))
     result = runner.invoke(app, ["auth", "status"])
     assert result.exit_code == 0
-    assert result.stdout == "quay.io: logged in as alice\n"
+    assert result.stdout == "quay.io: logged in as muqtadir\n"
 
 
 def test_auth_status_fails_without_logins() -> None:

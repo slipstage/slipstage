@@ -22,6 +22,13 @@ class Paths(BaseSettings):
     docker_config: Path = Field(default_factory=lambda: Path.home() / ".docker")
 
     @property
+    def login_file(self) -> Path:
+        """
+        Where `slipstage auth login` writes: the file `REGISTRY_AUTH_FILE` names, or Docker's config.
+        """
+        return self.registry_auth_file or self.docker_config / "config.json"
+
+    @property
     def auth_files(self) -> list[Path]:
         """
         The files with registry logins, in podman's order, then Docker's.

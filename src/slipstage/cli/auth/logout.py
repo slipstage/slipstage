@@ -1,25 +1,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-`slipstage auth logout`: removes the login the engine keeps.
+`slipstage auth logout`: removes the login push would use.
 """
 
 import typer
 
-from slipstage.cli.utilities import ENGINE, run_engine, settings_of
-from slipstage.enums import Engine
+from slipstage.errors import RegistryError
+from slipstage.registry.login import store
+from slipstage.settings import Paths
 
 
-def logout_command(
-    context: typer.Context,
-    registry: str = typer.Argument(help="The registry, such as ghcr.io."),
-    *,
-    engine: Engine = ENGINE,
-) -> None:
+def logout_command(registry: str = typer.Argument(help="The registry, such as ghcr.io.")) -> None:
     """
-    Log out of a registry through podman or docker.
+    Log out of a registry.
     """
-    settings = settings_of(context, engine=engine)
-    run_engine(settings.engine, "logout", registry)
+    if not store.logout(Paths().login_file, registry):
+        msg = f"not logged in to {registry}"
+        raise RegistryError(msg)
+    typer.echo(f"logged out of {registry}")
 
 
 __all__ = ["logout_command"]

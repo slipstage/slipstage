@@ -12,19 +12,9 @@ description: |
 grade: stable
 confinement: strict
 license: AGPL-3.0-or-later
+contact: contact@muqtxdir.com
+issues: https://github.com/slipstage/slipstage/issues
 source-code: https://github.com/slipstage/slipstage
-
-platforms:
-  amd64:
-    build-on:
-      - amd64
-    build-for:
-      - amd64
-  arm64:
-    build-on:
-      - arm64
-    build-for:
-      - arm64
 
 apps:
   slipstage:
@@ -34,25 +24,10 @@ apps:
       - network
       - docker
       - podman
-      - docker-config
-      - containers-config
-      - slipstage-state
     environment:
       PYTHONNOUSERSITE: "1"
-
-plugs:
-  docker-config:
-    interface: personal-files
-    read:
-      - $HOME/.docker
-  containers-config:
-    interface: personal-files
-    read:
-      - $HOME/.config/containers
-  slipstage-state:
-    interface: personal-files
-    write:
-      - $HOME/.local/state/slipstage
+      XDG_STATE_HOME: $SNAP_USER_COMMON/state
+      REGISTRY_AUTH_FILE: $SNAP_USER_COMMON/auth.json
 
 parts:
   slipstage:

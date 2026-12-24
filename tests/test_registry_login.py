@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from pytest_subprocess import FakeProcess
 
 from slipstage.errors import RegistryError
-from slipstage.registry.login import AuthFile, Credential, find_login, registries
+from slipstage.registry.login import AuthFile, Credential, find_login, registries, store
 
 HELPER = ["docker-credential-secretservice", "get"]
 
@@ -30,6 +30,29 @@ def podman_logins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 def write(path: Path, **content: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(content))
+
+
+def test_a_stored_login_is_written_for_its_owner(podman_logins: Path) -> None:
+    store.login(podman_logins, "ghcr.io", Credential(username="muqtadir", password=SecretStr("secret")))
+    assert json.loads(podman_logins.read_text()) == {"auths": {"ghcr.io": login("muqtadir")}}
+    assert podman_logins.stat().st_mode & 0o777 == 0o600
+
+
+async def test_a_stored_login_is_found(podman_logins: Path) -> None:
+    store.login(podman_logins, "ghcr.io", Credential(username="muqtadir", password=SecretStr("secret")))
+    assert (await find_login("ghcr.io")).username == "muqtadir"
+
+
+def test_docker_hub_keeps_its_legacy_key(podman_logins: Path) -> None:
+    store.login(podman_logins, "docker.io", Credential(username="muqtadir", password=SecretStr("secret")))
+    assert list(json.loads(podman_logins.read_text())["auths"]) == ["https://index.docker.io/v1/"]
+
+
+def test_logout_removes_the_login_and_its_helper(podman_logins: Path) -> None:
+    write(podman_logins, auths={"ghcr.io": login("muqtadir")}, credHelpers={"ghcr.io": "keyring"})
+    assert store.logout(podman_logins, "ghcr.io")
+    assert json.loads(podman_logins.read_text()) == {"auths": {}, "credHelpers": {}}
+    assert not store.logout(podman_logins, "ghcr.io")
 
 
 async def test_the_first_file_with_a_login_wins(podman_logins: Path) -> None:
@@ -58,18 +81,18 @@ def test_reports_a_file_it_cannot_read_without_its_content(podman_logins: Path, 
     [("https://GHCR.IO/v2/", "ghcr.io"), ("https://index.docker.io/v1/", "docker.io"), ("quay.io", "quay.io")],
 )
 def test_server_names_become_registries(server: str, registry: str) -> None:
-    assert AuthFile.model_validate({"auths": {server: login("alice")}}).registries == [registry]
+    assert AuthFile.model_validate({"auths": {server: login("muqtadir")}}).registries == [registry]
 
 
 def test_a_password_may_contain_colons() -> None:
-    stored = AuthFile.model_validate({"auths": {"ghcr.io": login("alice", "a:b")}}).auths["ghcr.io"]
+    stored = AuthFile.model_validate({"auths": {"ghcr.io": login("muqtadir", "a:b")}}).auths["ghcr.io"]
     assert stored.password is not None
     assert stored.password.get_secret_value() == "a:b"
     assert "a:b" not in repr(stored)
 
 
 def test_a_login_needs_both_parts() -> None:
-    assert Credential(username="alice").basic() is None
+    assert Credential(username="muqtadir").basic() is None
     with pytest.raises(ValidationError, match="auth isn't base64"):
         AuthFile.model_validate({"auths": {"ghcr.io": {"auth": "not-base64"}}})
 
@@ -77,9 +100,9 @@ def test_a_login_needs_both_parts() -> None:
 @pytest.mark.parametrize("key", [{"credHelpers": {"ghcr.io": "secretservice"}}, {"credsStore": "secretservice"}])
 async def test_asks_the_helper(podman_logins: Path, fp: FakeProcess, key: dict[str, Any]) -> None:
     write(podman_logins, **key)
-    asked = fp.register(HELPER, stdout='{"Username": "alice", "Secret": "secret"}', stdin_callable=lambda _: None)
+    asked = fp.register(HELPER, stdout='{"Username": "muqtadir", "Secret": "secret"}', stdin_callable=lambda _: None)
     found = await find_login("ghcr.io")
-    assert found.username == "alice"
+    assert found.username == "muqtadir"
     assert asked.call_count() == 1
 
 

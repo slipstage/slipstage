@@ -3,15 +3,13 @@
 What the commands share.
 """
 
-import subprocess
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Final
 
 import typer
 
-from slipstage.enums import Arch, Engine
-from slipstage.errors import EngineError
+from slipstage.enums import Arch
 from slipstage.manifest import Manifest
 from slipstage.settings import Settings
 from slipstage.stages import check
@@ -56,17 +54,4 @@ def project(arch: Arch | None = None) -> Manifest:
     return manifest
 
 
-def run_engine(engine: Engine, *args: str) -> None:
-    """
-    Run the engine's own command in this terminal, exiting with its status if it fails.
-    """
-    try:
-        status = subprocess.run([engine, *args], check=False).returncode
-    except FileNotFoundError as exc:
-        msg = f"{engine} isn't installed: there's no {engine} on PATH"
-        raise EngineError(msg) from exc
-    if status:
-        raise typer.Exit(status)
-
-
-__all__ = ["ARCH", "ENGINE", "print_version", "project", "run_engine", "setting", "settings_of"]
+__all__ = ["ARCH", "ENGINE", "print_version", "project", "setting", "settings_of"]

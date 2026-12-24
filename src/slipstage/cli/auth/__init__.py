@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-`slipstage auth`: registry logins, which podman or docker keeps.
+`slipstage auth`: registry logins, kept in an auth file that push reads.
 """
 
 import typer
